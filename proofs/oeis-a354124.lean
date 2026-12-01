@@ -1,1835 +1,1221 @@
 import OMAStatements.S_oeis_a354124
 
-/-!
-The conjectured sign is negative at index 526, but the exact coefficient is positive.
-The defining series equation gives a triangular integer recurrence. The finite prefix
-is certified by evaluating the recurrence residual at a nilpotent radix in a quotient
-of the integers and proving that zero residue forces each bounded coefficient to vanish.
--/
-
-namespace A354124
-
+-- Problem: A354124: G.f. A(x) satisfies: 1 = Sum_{n>=0} x^n * (1 + x^n*A(x))^n / (1 + x^(n+1)*A(x))^(n+1).
+-- Upstream: formal-conjectures statements/oeis-a354124.lean:0 (declaration OMA.S_oeis_a354124.main)
+-- Original solution and verifier: @tmarkovich. The shorter certificate stores prediction residuals.
+-- Prove EXACTLY this target. No sorry, no axiom, no native_decide.
+-- Refutation: the coefficient of index 526 = 7*75+1 is positive, but the conjecture makes it negative.
 open PowerSeries
-open scoped PowerSeries
+namespace OMA354
 
-/-- An evaluable binomial coefficient for the finite certificate. -/
-def chooseExact (n k : ℕ) : ℕ :=
-  if k ≤ n then n.factorial / (k.factorial * (n - k).factorial) else 0
+/-! part 1 : existence -/
+noncomputable def u (A : PowerSeries ℚ) (n : ℕ) : PowerSeries ℚ := (1 + X ^ (n+1) * A)⁻¹
 
-theorem chooseExact_eq (n k : ℕ) : chooseExact n k = n.choose k := by
-  unfold chooseExact
-  split_ifs with h
-  · exact (Nat.choose_eq_factorial_div_factorial h).symm
-  · exact (Nat.choose_eq_zero_of_lt (by omega)).symm
-
-def degreeShift (b i j : ℕ) : ℕ := b - 1 + b * i + (b + 1) * j
-
-def leftBound (b m : ℕ) : ℕ := min b ((m - (b - 1)) / b)
-
-def rightBound (b m i : ℕ) : ℕ := (m - (b - 1 + b * i)) / (b + 1)
-
-/-- Coefficient of the fixed-point right-hand side, supplied with the
-coefficients p(k,r) of powers by exponent k and degree r. -/
-def rhsWeight {R : Type*} [CommRing R] (p : ℕ → ℕ → R) (m : ℕ) : R :=
-  ∑ b ∈ Finset.Icc 1 (m + 1), ∑ i ∈ Finset.range (leftBound b m + 1),
-    ∑ j ∈ Finset.range (rightBound b m i + 1),
-      let d := degreeShift b i j
-      (chooseExact b i : R) * ((-1 : R) ^ j * (chooseExact (b + j) j : R)) *
-        (p (i + j) (m - d) + if d < m then p (i + j + 1) (m - d - 1) else 0)
-
-/-- Coefficients of powers expressed as a finite integer convolution. -/
-def powWeight {R : Type*} [Semiring R] (a : ℕ → R) : ℕ → ℕ → R
-  | 0, m => if m = 0 then 1 else 0
-  | k + 1, m => ∑ i ∈ Finset.range (m + 1), a i * powWeight a k (m - i)
-
-theorem powWeight_congr {R : Type*} [Semiring R] {a c : ℕ → R} (k m : ℕ)
-    (h : ∀ i ≤ m, a i = c i) : powWeight a k m = powWeight c k m := by
-  induction k generalizing m with
-  | zero => simp [powWeight]
-  | succ k ih =>
-    simp only [powWeight]
-    apply Finset.sum_congr rfl
-    intro i hi
-    rw [h i (Finset.mem_range_succ_iff.1 hi)]
-    rw [ih (m - i) (fun j hj => h j (hj.trans (Nat.sub_le _ _)))]
-
-theorem powWeight_map {R S : Type*} [Semiring R] [Semiring S] (f : R →+* S)
-    (a : ℕ → R) (k m : ℕ) :
-    f (powWeight a k m) = powWeight (fun n => f (a n)) k m := by
-  induction k generalizing m with
-  | zero => by_cases h : m = 0 <;> simp [powWeight, h]
-  | succ k ih => simp [powWeight, map_sum, ih]
-
-theorem powWeight_series {R : Type*} [CommRing R] (A : PowerSeries R) (k m : ℕ) :
-    powWeight (fun i => coeff i A) k m = coeff m (A ^ k) := by
-  induction k generalizing m with
-  | zero => simp [powWeight, PowerSeries.coeff_one]
-  | succ k ih =>
-    rw [pow_succ', PowerSeries.coeff_mul,
-      Finset.Nat.sum_antidiagonal_eq_sum_range_succ_mk
-        (fun ij => coeff ij.1 A * coeff ij.2 (A ^ k)) m]
-    simp only [powWeight, ih]
-
-theorem leftLimit {b i m : ℕ} (hb : b ∈ Finset.Icc 1 (m + 1)) :
-    i ≤ leftBound b m ↔ i ≤ b ∧ b - 1 + b * i ≤ m := by
-  have hb' := Finset.mem_Icc.1 hb
-  have hp : 0 < b := by omega
-  have hsub : b - 1 ≤ m := by omega
-  rw [leftBound, le_min_iff, Nat.le_div_iff_mul_le hp, Nat.mul_comm i b]
-  omega
-
-theorem rightLimit {b i j m : ℕ} (hi : b - 1 + b * i ≤ m) :
-    j ≤ rightBound b m i ↔ degreeShift b i j ≤ m := by
-  rw [rightBound, degreeShift, Nat.le_div_iff_mul_le (by omega : 0 < b + 1),
-    Nat.mul_comm j (b + 1)]
-  omega
-
-private theorem degree_le {b i j m : ℕ} (hb : b ∈ Finset.Icc 1 (m + 1))
-    (hi : i ∈ Finset.range (leftBound b m + 1)) (hj : j ∈ Finset.range (rightBound b m i + 1)) :
-    degreeShift b i j ≤ m :=
-  (rightLimit ((leftLimit hb).1 (Finset.mem_range_succ_iff.1 hi)).2).1
-    (Finset.mem_range_succ_iff.1 hj)
-
-private theorem exponent_le_shift {b i j : ℕ} (hb : 1 ≤ b) :
-    i + j ≤ degreeShift b i j := by
-  have hi : i ≤ b * i := by simpa using Nat.mul_le_mul_right i hb
-  have hj : j ≤ (b + 1) * j := by
-    simpa using Nat.mul_le_mul_right j (show 1 ≤ b + 1 by omega)
-  unfold degreeShift
-  omega
-
-private theorem twice_exponent_le_shift {b i j : ℕ} (hb : 1 ≤ b) (hi : i ≤ b) :
-    2 * (i+j) ≤ degreeShift b i j + 1 := by
-  by_cases hb₁ : b = 1
-  · subst b
-    simp only [degreeShift, Nat.sub_self, one_mul, zero_add, Nat.reduceAdd]
-    omega
-  · have hb₂ : 2 ≤ b := by omega
-    have hbi := Nat.mul_le_mul_right i hb₂
-    have hbj := Nat.mul_le_mul_right j (show 2 ≤ b+1 by omega)
-    unfold degreeShift
-    omega
-
-/-- Finite memoization may restrict its power table to the sharp
-degree/exponent frontier. -/
-theorem rhsWeight_congr_frontier {R : Type*} [CommRing R] {p q : ℕ → ℕ → R} (m : ℕ)
-    (h : ∀ k r, r + 2*k ≤ m + 2 → (r < m ∨ k = 0) → p k r = q k r) :
-    rhsWeight p m = rhsWeight q m := by
-  unfold rhsWeight
-  apply Finset.sum_congr rfl
-  intro b hb
-  apply Finset.sum_congr rfl
-  intro i hi
-  apply Finset.sum_congr rfl
-  intro j hj
-  dsimp only
-  have hd := degree_le hb hi hj
-  have hb' := (Finset.mem_Icc.1 hb).1
-  have hi' := ((leftLimit hb).1 (Finset.mem_range_succ_iff.1 hi)).1
-  have hk := exponent_le_shift (i := i) (j := j) hb'
-  have h₂ := twice_exponent_le_shift (j := j) hb' hi'
-  have hh₁ : p (i + j) (m - degreeShift b i j) = q (i + j) (m - degreeShift b i j) := by
-    exact h _ _ (by omega) (by omega)
-  rw [hh₁]
-  by_cases hm : degreeShift b i j < m
-  · have hh₂ : p (i+j+1) (m - degreeShift b i j - 1) =
-        q (i+j+1) (m - degreeShift b i j - 1) := h _ _ (by omega) (Or.inl (by omega))
-    simp only [if_pos hm, hh₂]
-  · simp [hm]
-
-/-- Degree m uses lower degrees except for the known zeroth power. -/
-theorem rhsWeight_congr {R : Type*} [CommRing R] {p q : ℕ → ℕ → R} (m : ℕ)
-    (h : ∀ k r, k ≤ m + 1 → (r < m ∨ k = 0) → p k r = q k r) :
-    rhsWeight p m = rhsWeight q m :=
-  rhsWeight_congr_frontier m fun k r hk hr => h k r (by omega) hr
-
-theorem rhsWeight_map {R S : Type*} [CommRing R] [CommRing S] (f : R →+* S)
-    (p : ℕ → ℕ → R) (m : ℕ) :
-    f (rhsWeight p m) = rhsWeight (fun k r => f (p k r)) m := by
-  unfold rhsWeight
-  simp only [map_sum, map_mul, map_natCast, map_pow, map_neg, map_one]
-  apply Finset.sum_congr rfl
-  intro b _
-  apply Finset.sum_congr rfl
-  intro i _
-  apply Finset.sum_congr rfl
-  intro j _
-  by_cases h : degreeShift b i j < m <;> simp [h]
-
-/-- The integer solution, defined coefficient by coefficient. -/
-def solutionCoeff (m : ℕ) : ℤ :=
-  rhsWeight (powWeight (fun i => if _h : i < m then solutionCoeff i else 0)) m
-termination_by m
-
-theorem solutionCoeff_rec (m : ℕ) :
-    solutionCoeff m = rhsWeight (powWeight solutionCoeff) m := by
-  conv_lhs => rw [solutionCoeff]
-  apply rhsWeight_congr
-  intro k r _ h
-  rcases h with hr | rfl
-  · apply powWeight_congr
-    intro i hi
-    have hm : i < m := hi.trans_lt hr
-    simp [hm]
-  · rfl
-
-end A354124
-
-namespace A354124
-
-open PowerSeries
-open scoped PowerSeries
-
-/-- The finite polynomial expression whose first N+1 coefficients give the
-fixed-point right side. It can be evaluated in any commutative ring. -/
-def finiteExpr {R : Type*} [CommRing R] (x a : R) (N : ℕ) : R :=
-  ∑ b ∈ Finset.Icc 1 (N + 1), ∑ i ∈ Finset.range (leftBound b N + 1),
-    ∑ j ∈ Finset.range (rightBound b N i + 1),
-      let d := degreeShift b i j
-      (chooseExact b i : R) * ((-1 : R)^j * (chooseExact (b+j) j : R)) *
-        (x^d * a^(i+j) + x^(d+1) * a^(i+j+1))
-
-theorem map_finiteExpr {R S : Type*} [CommRing R] [CommRing S] (f : R →+* S)
-    (x a : R) (N : ℕ) :
-    f (finiteExpr x a N) = finiteExpr (f x) (f a) N := by
-  simp [finiteExpr, map_sum, map_mul, map_add, map_pow]
-
-private def rowTerm {R : Type*} [CommRing R] (p : ℕ → ℕ → R) (m b i j : ℕ) : R :=
-  let d := degreeShift b i j
-  (chooseExact b i : R) * ((-1 : R)^j * (chooseExact (b+j) j : R)) *
-    ((if d ≤ m then p (i+j) (m-d) else 0) +
-      if d < m then p (i+j+1) (m-d-1) else 0)
-
-private theorem coeff_finiteTerm {R : Type*} [CommRing R] (A : PowerSeries R) (m b i j : ℕ) :
-    coeff m ((chooseExact b i : PowerSeries R) * ((-1 : PowerSeries R)^j *
-          (chooseExact (b+j) j : PowerSeries R)) *
-        ((X : PowerSeries R)^(degreeShift b i j) * A^(i+j) +
-          X^(degreeShift b i j + 1) * A^(i+j+1))) =
-      rowTerm (fun k r => coeff r (A^k)) m b i j := by
-  have hC : C ((chooseExact b i : R) * ((-1 : R)^j * (chooseExact (b+j) j : R))) =
-      (chooseExact b i : PowerSeries R) * ((-1 : PowerSeries R)^j *
-        (chooseExact (b+j) j : PowerSeries R)) := by simp
-  rw [← hC, coeff_C_mul, map_add, coeff_X_pow_mul', coeff_X_pow_mul']
-  simp only [rowTerm, Nat.succ_le_iff, Nat.sub_sub]
-
-private theorem rowTerm_vanish {R : Type*} [CommRing R] (p : ℕ → ℕ → R) (m b i j : ℕ)
-    (h : m < degreeShift b i j) : rowTerm p m b i j = 0 := by
-  simp [rowTerm, not_le.mpr h, not_lt.mpr (le_of_lt h)]
-
-theorem coeff_finiteExpr {R : Type*} [CommRing R] (A : PowerSeries R) (m N : ℕ) (hm : m ≤ N) :
-    coeff m (finiteExpr X A N) = rhsWeight (powWeight (fun i => coeff i A)) m := by
-  unfold finiteExpr
-  simp only [map_sum, coeff_finiteTerm]
-  let p := fun k r => coeff r (A^k)
-  have hbsubset : Finset.Icc 1 (m+1) ⊆ Finset.Icc 1 (N+1) := by
-    intro b hb
-    have hb' := Finset.mem_Icc.1 hb
-    exact Finset.mem_Icc.2 ⟨hb'.1, by omega⟩
-  calc
-    _ = ∑ b ∈ Finset.Icc 1 (m+1), ∑ i ∈ Finset.range (leftBound b N+1),
-        ∑ j ∈ Finset.range (rightBound b N i+1), rowTerm p m b i j := by
-      symm
-      apply Finset.sum_subset hbsubset
-      intro b hb hno
-      have hb' := Finset.mem_Icc.1 hb
-      simp only [Finset.mem_Icc, not_and] at hno
-      specialize hno hb'.1
-      apply Finset.sum_eq_zero
-      intro i _
-      apply Finset.sum_eq_zero
-      intro j _
-      apply rowTerm_vanish
-      unfold degreeShift
-      omega
-    _ = ∑ b ∈ Finset.Icc 1 (m+1), ∑ i ∈ Finset.range (leftBound b m+1),
-        ∑ j ∈ Finset.range (rightBound b m i+1), rowTerm p m b i j := by
-      apply Finset.sum_congr rfl
-      intro b hb
-      have hibound : leftBound b m ≤ leftBound b N := by
-        unfold leftBound
-        exact min_le_min_left _ (Nat.div_le_div_right (Nat.sub_le_sub_right hm _))
-      have hisubset : Finset.range (leftBound b m+1) ⊆ Finset.range (leftBound b N+1) :=
-        Finset.range_mono (by omega)
-      calc
-        _ = ∑ i ∈ Finset.range (leftBound b m+1), ∑ j ∈ Finset.range (rightBound b N i+1),
-            rowTerm p m b i j := by
-          symm
-          apply Finset.sum_subset hisubset
-          intro i hi hno
-          have hin : i ≤ leftBound b N := Finset.mem_range_succ_iff.1 hi
-          have hib : i ≤ b := hin.trans (min_le_left _ _)
-          have hi' : m < b - 1 + b*i := by
-            by_contra! h
-            exact hno (Finset.mem_range_succ_iff.2 ((leftLimit hb).2 ⟨hib,h⟩))
-          apply Finset.sum_eq_zero
-          intro j _
-          apply rowTerm_vanish
-          unfold degreeShift
-          omega
-        _ = _ := by
-          apply Finset.sum_congr rfl
-          intro i hi
-          have him := ((leftLimit hb).1 (Finset.mem_range_succ_iff.1 hi)).2
-          have hjbound : rightBound b m i ≤ rightBound b N i := by
-            unfold rightBound
-            exact Nat.div_le_div_right (Nat.sub_le_sub_right hm _)
-          have hjsubset : Finset.range (rightBound b m i+1) ⊆ Finset.range (rightBound b N i+1) :=
-            Finset.range_mono (by omega)
-          symm
-          apply Finset.sum_subset hjsubset
-          intro j _ hno
-          apply rowTerm_vanish
-          by_contra! h
-          exact hno (Finset.mem_range_succ_iff.2 ((rightLimit him).2 h))
-    _ = _ := by
-      unfold rhsWeight
-      apply Finset.sum_congr rfl
-      intro b hb
-      apply Finset.sum_congr rfl
-      intro i hi
-      apply Finset.sum_congr rfl
-      intro j hj
-      have hib := ((leftLimit hb).1 (Finset.mem_range_succ_iff.1 hi)).2
-      have hd := (rightLimit hib).1 (Finset.mem_range_succ_iff.1 hj)
-      simp only [rowTerm, p, if_pos hd, powWeight_series]
-
-end A354124
-
-namespace A354124
-
-open PowerSeries OMA.S_oeis_a354124
-open scoped PowerSeries
-
-private abbrev Series := ℚ⟦X⟧
-
-/-- Multiplication after substitution still only needs the outer coefficients
-through the requested degree. -/
-private theorem coeff_subst_mul_range (F U V : Series)
-    (hu : constantCoeff U = 0) (m : ℕ) :
-    coeff m (F.subst U * V) =
-      ∑ j ∈ Finset.range (m + 1), coeff j F * coeff m (U ^ j * V) := by
-  have hs := HasSubst.of_constantCoeff_zero' hu
-  let tail : Series := mk fun j => coeff (j + (m + 1)) F
-  have hsplit : F.subst U =
-      U ^ (m + 1) * tail.subst U + ((F.trunc (m + 1) : Series).subst U) := by
-    calc
-      F.subst U = (X ^ (m + 1) * tail + (F.trunc (m + 1) : Series)).subst U :=
-        congrArg (fun g : Series => g.subst U) (eq_X_pow_mul_shift_add_trunc (m + 1) F)
-      _ = _ := by rw [subst_add hs, subst_mul hs, subst_pow hs, subst_X hs]
-  have htail : coeff m (U ^ (m + 1) * tail.subst U * V) = 0 := by
-    obtain ⟨D, hD⟩ := X_dvd_iff.2 hu
-    simp only [hD, mul_pow, mul_assoc, coeff_X_pow_mul', if_neg (Nat.not_succ_le_self m)]
-  rw [hsplit, add_mul, map_add, htail, zero_add, subst_coe hs, Polynomial.aeval_def,
-    eval₂_trunc_eq_sum_range, Finset.sum_mul, map_sum]
-  simp only [PowerSeries.algebraMap_eq, mul_assoc, coeff_C_mul]
-
-private noncomputable def negativeBinomial (b : ℕ) : Series :=
-  rescale (-1 : ℚ) (invOneSubPow ℚ (b + 1)).val
-
-private theorem negativeBinomial_coeff (b j : ℕ) :
-    coeff j (negativeBinomial b) = (-1 : ℚ)^j * (chooseExact (b + j) j : ℚ) := by
-  rw [negativeBinomial, coeff_rescale, invOneSubPow_val_succ_eq_mk_add_choose, coeff_mk,
-    chooseExact_eq, Nat.choose_symm_add]
-
-private theorem negativeBinomial_mul (b : ℕ) :
-    negativeBinomial b * (1 + X : Series) ^ (b + 1) = 1 := by
-  have h := (invOneSubPow ℚ (b + 1)).val_inv
-  rw [invOneSubPow_inv_eq_one_sub_pow] at h
-  have hh := congrArg (rescale (-1 : ℚ)) h
-  simpa [negativeBinomial, rescale_neg_one_X] using hh
-
-private theorem negativeBinomial_subst (b : ℕ) (U : Series) (hu : constantCoeff U = 0) :
-    ((1 + U) ^ (b + 1))⁻¹ = (negativeBinomial b).subst U := by
-  let B : Series := (1 + U) ^ (b + 1)
-  have hs := HasSubst.of_constantCoeff_zero' hu
-  have hprod : (negativeBinomial b).subst U * B = 1 := by
-    have h := congrArg (substAlgHom hs) (negativeBinomial_mul b)
-    simp only [map_mul, map_pow, map_add, map_one, coe_substAlgHom, subst_X hs] at h
-    exact h
-  have hB : constantCoeff B ≠ 0 := by simp [B,hu]
-  change B⁻¹ = _
-  calc
-    B⁻¹ = ((negativeBinomial b).subst U * B) * B⁻¹ := by rw [hprod, one_mul]
-    _ = _ := by rw [mul_assoc, PowerSeries.mul_inv_cancel B hB, mul_one]
-
-private noncomputable def summand (A : Series) (b : ℕ) : Series :=
-  (1 + X * A) * X^(b-1) * (1 + X^b * A)^b * ((1 + X^(b+1) * A)^(b+1))⁻¹
-
-private theorem summand_monomial (A : Series) (b i j : ℕ) :
-    (X^(b+1) * A)^j * ((1 + X * A) * X^(b-1) *
-      ((X^b * A)^i * (b.choose i : Series))) =
-      C (chooseExact b i : ℚ) *
-        (X^(degreeShift b i j) * A^(i+j) + X^(degreeShift b i j + 1) * A^(i+j+1)) := by
-  rw [chooseExact_eq, ← map_natCast C (b.choose i)]
-  simp only [degreeShift, mul_pow, pow_mul, pow_add]
-  ring
-
-private def boxWeight (p : ℕ → ℕ → ℚ) (m b i j : ℕ) : ℚ :=
-  let d := degreeShift b i j
-  (chooseExact b i : ℚ) * ((-1 : ℚ)^j * (chooseExact (b+j) j : ℚ)) *
-    ((if d ≤ m then p (i+j) (m-d) else 0) +
-      if d < m then p (i+j+1) (m-d-1) else 0)
-
-private theorem coeff_summand_box (A : Series) (m b : ℕ) :
-    coeff m (summand A b) =
-      ∑ i ∈ Finset.range (b + 1), ∑ j ∈ Finset.range (m + 1),
-        boxWeight (fun k r => coeff r (A^k)) m b i j := by
-  let U : Series := X^(b+1) * A
-  have hU : constantCoeff U = 0 := by simp [U]
-  calc
-    _ = coeff m ((negativeBinomial b).subst U *
-        ((1 + X*A) * X^(b-1) * (1 + X^b*A)^b)) := by
-      unfold summand
-      rw [negativeBinomial_subst b U hU]
-      ac_rfl
-    _ = ∑ j ∈ Finset.range (m+1),
-        coeff j (negativeBinomial b) *
-          coeff m (U^j * ((1 + X*A) * X^(b-1) * (1 + X^b*A)^b)) :=
-      coeff_subst_mul_range _ _ _ hU _
-    _ = ∑ j ∈ Finset.range (m+1), ∑ i ∈ Finset.range (b+1),
-        boxWeight (fun k r => coeff r (A^k)) m b i j := by
-      apply Finset.sum_congr rfl
-      intro j _
-      rw [negativeBinomial_coeff, add_comm (1 : Series) (X^b*A), add_pow]
-      simp only [one_pow, mul_one, Finset.mul_sum, map_sum]
-      apply Finset.sum_congr rfl
-      intro i _
-      change _ * coeff m ((X^(b+1)*A)^j * ((1+X*A)*X^(b-1)*
-        ((X^b*A)^i*(b.choose i : Series)))) = _
-      rw [summand_monomial, coeff_C_mul, map_add, coeff_X_pow_mul', coeff_X_pow_mul']
-      simp only [boxWeight, Nat.succ_le_iff, Nat.sub_sub]
-      ring
-    _ = _ := Finset.sum_comm
-
-private theorem summed_coeff (A : Series) (m : ℕ) :
-    coeff m (∑ b ∈ Finset.Icc 1 (m+1), summand A b) =
-      rhsWeight (fun k r => coeff r (A^k)) m := by
-  rw [map_sum, rhsWeight]
-  apply Finset.sum_congr rfl
-  intro b hb
-  rw [coeff_summand_box]
-  let p := fun k r => coeff r (A^k)
-  have hleft : Finset.range (leftBound b m + 1) ⊆ Finset.range (b+1) := by
-    intro i hi
-    rw [Finset.mem_range] at hi ⊢
-    have := min_le_left b ((m - (b-1))/b)
-    unfold leftBound at hi
-    omega
-  calc
-    _ = ∑ i ∈ Finset.range (leftBound b m + 1), ∑ j ∈ Finset.range (m+1),
-        boxWeight p m b i j := by
-      symm
-      apply Finset.sum_subset hleft
-      intro i hi hno
-      have hib := Finset.mem_range_succ_iff.1 hi
-      have hlim : ¬ i ≤ leftBound b m := fun h => hno (Finset.mem_range_succ_iff.2 h)
-      have hi' : m < b-1+b*i := by
-        by_contra! h
-        exact hlim ((leftLimit hb).2 ⟨hib,h⟩)
-      apply Finset.sum_eq_zero
-      intro j _
-      have hd : m < degreeShift b i j := by unfold degreeShift; omega
-      simp [boxWeight, show ¬ degreeShift b i j ≤ m by omega, show ¬ degreeShift b i j < m by omega]
-    _ = _ := by
-      apply Finset.sum_congr rfl
-      intro i hi
-      have hbi := ((leftLimit hb).1 (Finset.mem_range_succ_iff.1 hi)).2
-      have hright : Finset.range (rightBound b m i + 1) ⊆ Finset.range (m + 1) := by
-        intro j hj
-        have hh := Nat.div_le_self (m - (b-1+b*i)) (b+1)
-        unfold rightBound at hj
-        rw [Finset.mem_range] at hj ⊢
-        omega
-      calc
-        _ = ∑ j ∈ Finset.range (rightBound b m i + 1), boxWeight p m b i j := by
-          symm
-          apply Finset.sum_subset hright
-          intro j _ hno
-          have hh : ¬ j ≤ rightBound b m i := fun h => hno (Finset.mem_range_succ_iff.2 h)
-          have hd : ¬ degreeShift b i j ≤ m := fun h => hh ((rightLimit hbi).2 h)
-          simp [boxWeight,hd,show ¬ degreeShift b i j < m by omega]
-        _ = _ := by
-          apply Finset.sum_congr rfl
-          intro j hj
-          have hd := (rightLimit hbi).1 (Finset.mem_range_succ_iff.1 hj)
-          simp [boxWeight,p,hd]
-
-/-- Exact formal series built from the triangular integer recurrence. -/
-noncomputable def seriesSolution : Series :=
-  mk fun n => (solutionCoeff n : ℚ)
-
-@[simp] theorem coeff_seriesSolution (n : ℕ) :
-    coeff n seriesSolution = (solutionCoeff n : ℚ) := coeff_mk _ _
-
-private theorem rhs_seriesSolution (m : ℕ) :
-    coeff m (∑ b ∈ Finset.Icc 1 (m+1), summand seriesSolution b) =
-      coeff m seriesSolution := by
-  let f := Int.castRingHom ℚ
-  have hp (k r : ℕ) : f (powWeight solutionCoeff k r) = coeff r (seriesSolution^k) := by
-    rw [powWeight_map]
-    simpa only [f, Int.coe_castRingHom, coeff_seriesSolution] using powWeight_series seriesSolution k r
-  calc
-    _ = rhsWeight (fun k r => coeff r (seriesSolution^k)) m := summed_coeff _ _
-    _ = f (rhsWeight (powWeight solutionCoeff) m) := by
-      rw [rhsWeight_map]
-      congr 1
-      funext k r
-      exact (hp k r).symm
-    _ = _ := by simp only [← solutionCoeff_rec, coeff_seriesSolution, f, Int.coe_castRingHom]
-
-private theorem summed_coeff_cut (A : Series) (m N : ℕ) (hN : m+1 ≤ N) :
-    coeff m (∑ b ∈ Finset.Icc 1 N, summand A b) =
-      coeff m (∑ b ∈ Finset.Icc 1 (m+1), summand A b) := by
-  rw [map_sum, map_sum]
-  symm
-  apply Finset.sum_subset
-  · intro b hb
-    exact Finset.mem_Icc.2 ⟨(Finset.mem_Icc.1 hb).1, (Finset.mem_Icc.1 hb).2.trans hN⟩
-  · intro b hb hnot
-    have hh := Finset.mem_Icc.1 hb
-    simp only [Finset.mem_Icc, not_and] at hnot
-    have hdeg : ¬ b - 1 ≤ m := by
-      specialize hnot hh.1
-      omega
-    rw [show summand A b = X^(b-1) *
-        ((1+X*A)*(1+X^b*A)^b*((1+X^(b+1)*A)^(b+1))⁻¹) by
-          unfold summand; ring,
-      coeff_X_pow_mul', if_neg hdeg]
-
-private noncomputable def tailSum (A : Series) (N : ℕ) : Series :=
-  ∑ b ∈ Finset.Icc 1 N, X^(b-1) * (1+X^b*A)^b * ((1+X^(b+1)*A)^(b+1))⁻¹
-
-private theorem mul_tailSum (A : Series) (N : ℕ) :
-    (1+X*A) * tailSum A N = ∑ b ∈ Finset.Icc 1 N, summand A b := by
-  unfold tailSum
-  rw [Finset.mul_sum]
-  apply Finset.sum_congr rfl
-  intro b _
-  unfold summand
-  ring
-
-/-- The constructed series satisfies every coefficient in the exact registered equation. -/
-theorem seriesSolution_isGF : IsGF seriesSolution := by
-  intro n
-  cases n with
-  | zero =>
-    simp [coeff_zero_eq_constantCoeff_apply]
-  | succ m =>
-    let A := seriesSolution
-    let B : Series := 1 + X*A
-    let T : Series := tailSum A (m+1)
-    have hB : B⁻¹ * B = 1 := PowerSeries.inv_mul_cancel B (by simp [B])
-    have hTail : X^(m+1) ∣ B*T-A := by
-      rw [X_pow_dvd_iff]
-      intro j hj
-      rw [map_sub]
-      apply sub_eq_zero.2
-      change coeff j ((1+X*A)*tailSum A (m+1)) = _
-      rw [mul_tailSum, summed_coeff_cut A j (m+1) (by omega)]
-      exact rhs_seriesSolution j
-    have hFull :
-        (∑ b ∈ Finset.range (m+1+1),
-          X^b * (1+X^b*A)^b * ((1+X^(b+1)*A)^(b+1))⁻¹) =
-          B⁻¹ + X*T := by
-      have hs : Finset.range (m+1+1) = insert 0 (Finset.Icc 1 (m+1)) := by
-        ext b
-        simp only [Finset.mem_range, Finset.mem_insert, Finset.mem_Icc]
-        omega
-      rw [hs, Finset.sum_insert (by simp)]
-      simp only [zero_add, pow_zero, mul_one, one_mul, pow_one]
-      change B⁻¹ + (∑ b ∈ Finset.Icc 1 (m+1),
-          X^b * (1+X^b*A)^b * ((1+X^(b+1)*A)^(b+1))⁻¹) = B⁻¹ + X*T
-      congr 1
-      unfold T tailSum
-      rw [Finset.mul_sum]
-      apply Finset.sum_congr rfl
-      intro b hb
-      have he : X * (X:Series)^(b-1) = X^b := by
-        rw [← pow_succ', Nat.sub_add_cancel (Finset.mem_Icc.1 hb).1]
-      calc
-        _ = (X * X^(b-1)) * (1+X^b*A)^b * ((1+X^(b+1)*A)^(b+1))⁻¹ := by rw [he]
-        _ = _ := by ring
-    have hd : B⁻¹ + X*T - 1 = (X*(B*T-A))*B⁻¹ := by
-      apply sub_eq_zero.mp
-      calc
-        _ = (1-X*T)*(B⁻¹*B-1) := by dsimp [B]; ring
-        _ = 0 := by rw [hB, sub_self, mul_zero]
-    have hDiv : X^(m+2) ∣ B⁻¹ + X*T - 1 := by
-      obtain ⟨D,hD⟩ := hTail
-      refine ⟨D*B⁻¹,?_⟩
-      rw [hd,hD,pow_succ']
-      ring
-    have hz := (X_pow_dvd_iff.1 hDiv) (m+1) (by omega)
-    rw [map_sub] at hz
-    change coeff (m+1)
-        (∑ b ∈ Finset.range (m+1+1),
-          X^b * (1+X^b*A)^b * ((1+X^(b+1)*A)^(b+1))⁻¹) = _
-    rw [hFull]
-    simpa [PowerSeries.coeff_one] using hz
-
-end A354124
-
-namespace A354124
-
-inductive CoeffTable
-  | empty
-  | branch (value : ℤ) (zero one : CoeffTable)
-
-def readBits : CoeffTable → List Bool → ℤ
-  | .empty, _ => 0
-  | .branch value _ _, [] => value
-  | .branch _ zero _, false :: rest => readBits zero rest
-  | .branch _ _ one, true :: rest => readBits one rest
-
-def writeBits : CoeffTable → List Bool → ℤ → CoeffTable
-  | .empty, [], value => .branch value .empty .empty
-  | .empty, false :: rest, value => .branch 0 (writeBits .empty rest value) .empty
-  | .empty, true :: rest, value => .branch 0 .empty (writeBits .empty rest value)
-  | .branch _ zero one, [], value => .branch value zero one
-  | .branch old zero one, false :: rest, value => .branch old (writeBits zero rest value) one
-  | .branch old zero one, true :: rest, value => .branch old zero (writeBits one rest value)
-
-theorem readBits_writeBits (t : CoeffTable) (a b : List Bool) (v : ℤ) :
-    readBits (writeBits t a v) b = if b = a then v else readBits t b := by
-  induction a generalizing t b with
-  | nil =>
-    cases b with
-    | nil => cases t <;> simp [readBits, writeBits]
-    | cons b bs => cases b <;> cases t <;> simp [readBits, writeBits]
-  | cons a as ih =>
-    cases b with
-    | nil => cases a <;> cases t <;> simp [readBits, writeBits]
-    | cons b bs => cases a <;> cases b <;> cases t <;> simp [readBits, writeBits, ih]
-
-private theorem foldBits (n : ℕ) : n.bits.foldr Nat.bit 0 = n := by
-  induction n using Nat.binaryRec' with
-  | zero => simp
-  | bit b n hb ih => simp [Nat.bits_append_bit _ _ hb, ih]
-
-theorem bits_inj : Function.Injective Nat.bits := by
-  intro m n h
-  simpa only [foldBits] using congrArg (List.foldr Nat.bit 0) h
-
-private def forceNat {α : Type} (n : ℕ) (f : ℕ → α) : α :=
-  match n with
-  | 0 => f 0
-  | k + 1 => f (k + 1)
-
-def forceInt {α : Type} (z : ℤ) (f : ℤ → α) : α :=
-  match z with
-  | .ofNat n => forceNat n (fun k => f (.ofNat k))
-  | .negSucc n => forceNat n (fun k => f (.negSucc k))
-
-theorem forceInt_eq {α : Type} (z : ℤ) (f : ℤ → α) : forceInt z f = f z := by
-  cases z with
-  | ofNat n => cases n <;> rfl
-  | negSucc n => cases n <;> rfl
-
-def sumUp (f : ℕ → ℤ) : ℕ → ℤ
-  | 0 => 0
-  | n + 1 => sumUp f n + f n
-
-theorem sumUp_eq (f : ℕ → ℤ) (n : ℕ) : sumUp f n = ∑ i ∈ Finset.range n, f i := by
-  induction n with
-  | zero => simp [sumUp]
-  | succ n ih => rw [sumUp, ih, Finset.sum_range_succ]
-
-def binomialLoop (n : ℕ) : ℕ → ℕ
-  | 0 => 1
-  | k + 1 => binomialLoop n k * (n - k) / (k + 1)
-
-private theorem binomialLoop_eq (n k : ℕ) : binomialLoop n k = n.choose k := by
-  induction k with
-  | zero => simp [binomialLoop]
-  | succ k ih =>
-    rw [binomialLoop, ih, ← Nat.choose_succ_right_eq, Nat.mul_div_cancel _ (by omega)]
-
-def binomial (n k : ℕ) : ℕ :=
-  if k ≤ n then binomialLoop n (min k (n - k)) else 0
-
-theorem binomial_eq (n k : ℕ) : binomial n k = chooseExact n k := by
-  rw [chooseExact_eq]
-  unfold binomial
-  split_ifs with h
-  · rw [binomialLoop_eq, min_def]
-    split_ifs with h'
-    · rfl
-    · exact Nat.choose_symm h
-  · exact (Nat.choose_eq_zero_of_lt (by omega)).symm
-
-def altSign (n : ℕ) : ℤ := if n % 2 = 0 then 1 else -1
-
-theorem altSign_eq (n : ℕ) : altSign n = (-1 : ℤ)^n := by
-  simp [altSign, neg_one_pow_eq_ite, Nat.even_iff]
-
-end A354124
-
-namespace A354124
-
-private theorem geometric_two_bound (r : ℕ) :
-    (∑ i ∈ Finset.range (r + 1), (2 : ℤ) ^ (r - i)) ≤ (2 : ℤ) ^ (r + 1) := by
-  rw [show (∑ i ∈ Finset.range (r + 1), (2 : ℤ) ^ (r - i)) =
-      ∑ i ∈ Finset.range (r + 1), (2 : ℤ) ^ i by
-    simpa only [Nat.add_sub_cancel] using
-      Finset.sum_range_reflect (fun i => (2 : ℤ) ^ i) (r + 1)]
-  induction r with
-  | zero => norm_num
-  | succ r ih =>
-    rw [Finset.sum_range_succ, pow_succ (2 : ℤ) (r + 1)]
-    omega
-
-/-- A geometric bound on the coefficients of each power of the candidate. -/
-theorem powWeight_abs_bound (a : ℕ → ℤ) (ha : ∀ i, |a i| ≤ (4 : ℤ) ^ i) (k r : ℕ) :
-    |powWeight a k r| ≤ (2 : ℤ)^k * 8^r := by
-  induction k generalizing r with
-  | zero =>
-    by_cases h : r = 0
-    · subst r
-      norm_num [powWeight]
-    · simp [powWeight, h]
-  | succ k ih =>
-    rw [powWeight]
-    have hcoeff {i : ℕ} (hi : i ∈ Finset.range (r + 1)) :
-        |a i * powWeight a k (r - i)| ≤ ((2 : ℤ)^k * 4^r) * 2^(r-i) := by
-      have hic : i ≤ r := Finset.mem_range_succ_iff.mp hi
-      rw [abs_mul]
-      calc
-        _ ≤ (4 : ℤ)^i * (2^k * 8^(r-i)) :=
-          mul_le_mul (ha i) (ih (r-i)) (abs_nonneg _) (by positivity)
-        _ = (2 : ℤ)^k * (4^i * 4^(r-i)) * 2^(r-i) := by
-          rw [show (8 : ℤ) = 4*2 by norm_num, mul_pow]
-          ring
-        _ = _ := by rw [← pow_add, Nat.add_sub_of_le hic]
-    calc
-      _ ≤ ∑ i ∈ Finset.range (r + 1), |a i * powWeight a k (r-i)| :=
-        Finset.abs_sum_le_sum_abs _ _
-      _ ≤ ∑ i ∈ Finset.range (r + 1), ((2 : ℤ)^k * 4^r) * 2^(r-i) :=
-        Finset.sum_le_sum fun _ hi => hcoeff hi
-      _ = ((2 : ℤ)^k * 4^r) * ∑ i ∈ Finset.range (r + 1), (2 : ℤ)^(r-i) :=
-        (Finset.mul_sum ..).symm
-      _ ≤ ((2 : ℤ)^k * 4^r) * 2^(r+1) :=
-        mul_le_mul_of_nonneg_left (geometric_two_bound r) (by positivity)
-      _ = (2 : ℤ)^(k+1) * 8^r := by
-        rw [show (8 : ℤ) = 4*2 by norm_num, mul_pow, pow_succ (2 : ℤ) k,
-          pow_succ (2 : ℤ) r]
-        ring
-
-private theorem sum_abs_bound {α : Type*} (s : Finset α) (f : α → ℤ) {K : ℤ} {B : ℕ}
-    (hK : 0 ≤ K) (hB : s.card ≤ B) (hf : ∀ i ∈ s, |f i| ≤ K) :
-    |∑ i ∈ s, f i| ≤ (B : ℤ) * K := by
-  calc
-    _ ≤ ∑ i ∈ s, |f i| := Finset.abs_sum_le_sum_abs _ _
-    _ ≤ ∑ _ ∈ s, K := Finset.sum_le_sum hf
-    _ = (s.card : ℤ) * K := by simp
-    _ ≤ (B : ℤ) * K := mul_le_mul_of_nonneg_right (by exact_mod_cast hB) hK
-
-private theorem binomial_abs_bound (b i j : ℕ) {d : ℕ} (_hb : b ≤ d + 1)
-    (hbj : b + j ≤ d + 1) :
-    |(chooseExact b i : ℤ) * ((-1 : ℤ)^j * (chooseExact (b+j) j : ℤ))| ≤
-      (2 : ℤ)^(2*d+2) := by
-  have hc1 : (chooseExact b i : ℤ) ≤ (2 : ℤ)^b := by
-    rw [chooseExact_eq]
-    exact_mod_cast Nat.choose_le_two_pow b i
-  have hc2 : (chooseExact (b+j) j : ℤ) ≤ (2 : ℤ)^(b+j) := by
-    rw [chooseExact_eq]
-    exact_mod_cast Nat.choose_le_two_pow (b+j) j
-  calc
-    _ = (chooseExact b i : ℤ) * (chooseExact (b+j) j : ℤ) := by simp [abs_mul, abs_pow]
-    _ ≤ (2 : ℤ)^b * 2^(b+j) := mul_le_mul hc1 hc2 (by positivity) (by positivity)
-    _ = (2 : ℤ)^(b+(b+j)) := (pow_add ..).symm
-    _ ≤ (2 : ℤ)^(2*d+2) := pow_le_pow_right₀ (by norm_num) (by omega)
-
-private theorem weightedPower_bound (a : ℕ → ℤ) (ha : ∀ i, |a i| ≤ (4 : ℤ)^i)
-    {w : ℤ} {d k r m : ℕ} (hw : |w| ≤ (2 : ℤ)^(2*d+2)) (hk : k ≤ d) (hr : d+r ≤ m) :
-    |w * powWeight a k r| ≤ (2 : ℤ)^(3*m+2) := by
-  rw [abs_mul]
-  calc
-    _ ≤ (2 : ℤ)^(2*d+2) * (2^k * 8^r) :=
-      mul_le_mul hw (powWeight_abs_bound a ha k r) (abs_nonneg _) (by positivity)
-    _ = (2 : ℤ)^((2*d+2) + (k+3*r)) := by
-      have h8 : (8 : ℤ)^r = (2 : ℤ)^(3*r) := by rw [pow_mul]; norm_num
-      rw [h8, pow_add (2 : ℤ) (2*d+2) (k+3*r), pow_add (2 : ℤ) k (3*r)]
-    _ ≤ (2 : ℤ)^(3*m+2) := pow_le_pow_right₀ (by norm_num) (by omega)
-
-/-- A coefficient bound on the right-hand side, with the number of summands exposed. -/
-theorem rhsWeight_abs_bound (a : ℕ → ℤ) (ha : ∀ i, |a i| ≤ (4 : ℤ)^i) (m : ℕ) :
-    |rhsWeight (powWeight a) m| ≤ ((m+1 : ℕ) : ℤ)^3 * (2 : ℤ)^(3*m+3) := by
-  let C : ℤ := (2 : ℤ)^(3*m+3)
-  let M : ℤ := (m+1 : ℕ)
-  have hM : 0 ≤ M := by positivity
-  have hC : 0 ≤ C := by positivity
-  have hcardb : (Finset.Icc 1 (m+1)).card ≤ m+1 := by simp
-  have hcardi (b : ℕ) : (Finset.range (leftBound b m+1)).card ≤ m+1 := by
-    simp only [Finset.card_range, Nat.add_le_add_iff_right, leftBound]
-    exact (min_le_right _ _).trans ((Nat.div_le_self _ _).trans (Nat.sub_le _ _))
-  have hcardj (b i : ℕ) : (Finset.range (rightBound b m i+1)).card ≤ m+1 := by
-    simp only [Finset.card_range, Nat.add_le_add_iff_right, rightBound]
-    exact (Nat.div_le_self _ _).trans (Nat.sub_le _ _)
-  suffices |rhsWeight (powWeight a) m| ≤ M * (M * (M * C)) by
-    calc
-      _ ≤ M * (M * (M * C)) := this
-      _ = _ := by change M * (M * (M * C)) = M^3*C; ring
-  unfold rhsWeight
-  apply sum_abs_bound _ _ (mul_nonneg hM (mul_nonneg hM hC)) hcardb
-  intro b hb
-  apply sum_abs_bound _ _ (mul_nonneg hM hC) (hcardi b)
-  intro i hi
-  apply sum_abs_bound _ _ hC (hcardj b i)
-  intro j hj
-  dsimp only
-  let d := degreeShift b i j
-  let k := i+j
-  let w : ℤ := (chooseExact b i : ℤ) * ((-1 : ℤ)^j * (chooseExact (b+j) j : ℤ))
-  have hb1 := (Finset.mem_Icc.mp hb).1
-  have hdegree : d ≤ m :=
-    (rightLimit ((leftLimit hb).1 (Finset.mem_range_succ_iff.mp hi)).2).1
-      (Finset.mem_range_succ_iff.mp hj)
-  have hii : i ≤ b*i := by simpa using Nat.mul_le_mul_right i hb1
-  have hji : j ≤ (b+1)*j := by
-    simpa using Nat.mul_le_mul_right j (show 1 ≤ b+1 by omega)
-  have hk : k ≤ d := by dsimp [k, d, degreeShift]; omega
-  have hw : |w| ≤ (2 : ℤ)^(2*d+2) := by
-    apply binomial_abs_bound
-    · dsimp [d, degreeShift]; omega
-    · dsimp [d, degreeShift]; omega
-  have hfirst := weightedPower_bound a ha hw hk (show d+(m-d) ≤ m by omega)
-  have hsecond : |w * (if d < m then powWeight a (k+1) (m-d-1) else 0)| ≤
-      (2 : ℤ)^(3*m+2) := by
-    by_cases hd : d < m
-    · rw [if_pos hd]
-      have hw' := hw.trans (pow_le_pow_right₀ (by norm_num : (1:ℤ) ≤ 2)
-        (show 2*d+2 ≤ 2*(d+1)+2 by omega))
-      exact weightedPower_bound a ha hw' (by omega) (show d+1+(m-d-1) ≤ m by omega)
-    · simp [hd]
-  change |w * (powWeight a k (m-d) + if d < m then powWeight a (k+1) (m-d-1) else 0)| ≤ C
-  rw [mul_add]
-  refine (abs_add_le _ _).trans ((add_le_add hfirst hsecond).trans ?_)
-  dsimp [C]
-  rw [show 3*m+3 = (3*m+2)+1 by omega, pow_succ (2 : ℤ) (3*m+2)]
-  omega
-
-theorem residual_abs_bound_526 (a : ℕ → ℤ) (ha : ∀ i, |a i| ≤ (4 : ℤ)^i)
-    {m : ℕ} (hm : m ≤ 526) :
-    |a m - rhsWeight (powWeight a) m| < (2 : ℤ)^1632 := by
-  rw [sub_eq_add_neg]
-  apply (abs_add_le _ _).trans_lt
-  rw [abs_neg]
-  have ha' := (ha m).trans (pow_le_pow_right₀ (by norm_num : (1:ℤ) ≤ 4) hm)
-  have hw := rhsWeight_abs_bound a ha m
-  have hb : ((m+1 : ℕ) : ℤ)^3 * (2 : ℤ)^(3*m+3) ≤ (527 : ℤ)^3 * (2 : ℤ)^1581 := by
-    apply mul_le_mul
-    · have hm' : ((m+1 : ℕ) : ℤ) ≤ 527 := by exact_mod_cast (show m+1 ≤ 527 by omega)
-      exact pow_le_pow_left₀ (by positivity) hm' _
-    · exact pow_le_pow_right₀ (by norm_num) (by omega)
-    · positivity
-    · positivity
-  apply (add_le_add ha' (hw.trans hb)).trans_lt
-  decide +kernel
-
-end A354124
-
-namespace A354124
-
-open PowerSeries
-
-/-- Horner encoding of the first `length` coefficients as an integer. -/
-def encode (q : ℤ) (a : ℕ → ℤ) (start : ℕ) : ℕ → ℤ
-  | 0 => 0
-  | n + 1 => a start + q * encode q a (start + 1) n
-
-theorem encode_eq (q : ℤ) (a : ℕ → ℤ) (start length : ℕ) :
-    encode q a start length = ∑ i ∈ Finset.range length, a (start+i) * q^i := by
-  induction length generalizing start with
-  | zero => simp [encode]
-  | succ length ih =>
-    rw [encode, ih, Finset.sum_range_succ', Finset.mul_sum]
-    simp only [Nat.add_zero, pow_zero, mul_one]
-    rw [add_comm]
-    congr 1
-    apply Finset.sum_congr rfl
-    intro i _
-    rw [pow_succ', show start + 1 + i = start + (i + 1) by omega]
-    ring
-
-theorem encode_injective_bounded {q : ℤ} (hq : 0 < q) (a : ℕ → ℤ) (start length : ℕ)
-    (hbound : ∀ i < length, |a (start+i)| < q) (hdiv : q^length ∣ encode q a start length) :
-    ∀ i < length, a (start+i) = 0 := by
-  induction length generalizing start with
-  | zero => omega
-  | succ n ih =>
-    rw [encode, pow_succ'] at hdiv
-    have h0div : q ∣ a start := by
-      have h := (dvd_mul_right q (q^n)).trans hdiv
-      simpa only [add_sub_cancel_right] using dvd_sub h (dvd_mul_right q (encode q a (start+1) n))
-    have h0 : a start = 0 := by
-      by_contra hn
-      have h := Int.natAbs_le_of_dvd_ne_zero h0div hn
-      have hb := hbound 0 (by omega)
-      have hb' : (a start).natAbs < q.natAbs := by
-        have hcast : ((a start).natAbs : ℤ) < (q.natAbs : ℤ) := by
-          simpa only [Nat.add_zero, Int.natCast_natAbs, abs_of_nonneg hq.le] using hb
-        exact_mod_cast hcast
-      omega
-    have htail : q^n ∣ encode q a (start+1) n := by
-      obtain ⟨u, hu⟩ := hdiv
-      refine ⟨u, mul_left_cancel₀ hq.ne' ?_⟩
-      simpa only [h0, zero_add, mul_assoc] using hu
-    intro i hi
-    cases i with
-    | zero => simpa using h0
-    | succ i =>
-      have he (j : ℕ) : start+1+j = start+(j+1) := by omega
-      simpa only [he] using
-        ih (start+1) (fun j hj => by simpa only [he] using hbound (j+1) (by omega))
-          htail i (by omega)
-
-/-- Evaluation of the first `N+1` coefficients at a nilpotent element. -/
-noncomputable def evalTrunc {R S : Type*} [CommRing R] [CommRing S]
-    (f : R →+* S) (x : S) (N : ℕ) (hx : x^(N+1)=0) : PowerSeries R →+* S := by
-  let e := Polynomial.eval₂RingHom f x
-  refine
-    { toFun := fun A => e (trunc (N+1) A)
-      map_zero' := by simp
-      map_one' := by simp
-      map_add' := by intro A B; simp
-      map_mul' := ?_ }
-  intro A B
-  rw [← map_mul, ← sub_eq_zero, ← map_sub]
-  have hdiv : (Polynomial.X : Polynomial R)^(N+1) ∣
-      trunc (N+1) (A*B) - trunc (N+1) A * trunc (N+1) B := by
-    apply Polynomial.X_pow_dvd_iff.mpr
-    intro m hm
-    rw [Polynomial.coeff_sub, sub_eq_zero]
-    rw [PowerSeries.coeff_trunc, if_pos hm, PowerSeries.coeff_mul_eq_coeff_trunc_mul_trunc A B hm]
-    simp only [← Polynomial.coe_mul, Polynomial.coeff_coe]
-  obtain ⟨g,hg⟩ := hdiv
-  rw [hg, map_mul, map_pow]
-  change (Polynomial.eval₂ f x Polynomial.X)^(N+1) * e g = 0
-  simp [hx]
-
-theorem evalTrunc_X {R S : Type*} [CommRing R] [CommRing S]
-    (f : R →+* S) (x : S) (N : ℕ) (hx : x^(N+1)=0) (hN : 1≤N) :
-    evalTrunc f x N hx X = x := by
-  change (trunc (N+1) (X : PowerSeries R)).eval₂ f x = x
-  rw [trunc_X_of (by omega), Polynomial.eval₂_X]
-
-theorem evalTrunc_eq_encode (q : ℕ) (A : PowerSeries ℤ) (N : ℕ)
-    (hx : (q : ZMod (q^(N+1)))^(N+1)=0) :
-    evalTrunc (Int.castRingHom (ZMod (q^(N+1)))) (q : ZMod (q^(N+1))) N hx A =
-      (encode (q : ℤ) (fun i => coeff i A) 0 (N+1) : ZMod (q^(N+1))) := by
-  change (trunc (N+1) A).eval₂ (Int.castRingHom (ZMod (q^(N+1))))
-    (q : ZMod (q^(N+1))) = _
-  rw [eval₂_trunc_eq_sum_range, encode_eq]
-  push_cast
+lemma u_mul (A : PowerSeries ℚ) (n : ℕ) : (1 + X ^ (n+1) * A) * u A n = 1 := by
+  unfold u
+  apply PowerSeries.mul_inv_cancel
   simp
 
-theorem radix_nilpotent (q N : ℕ) : (q : ZMod (q^(N+1)))^(N+1) = 0 := by
-  rw [← Nat.cast_pow, ZMod.natCast_self]
+lemma cc_u (A : PowerSeries ℚ) (n : ℕ) : constantCoeff (u A n) = 1 := by
+  have h := congrArg (constantCoeff (R := ℚ)) (u_mul A n)
+  simpa using h
 
-theorem residual_from_encoded (q : ℕ) (hq : 0 < q) (a : ℕ → ℤ)
-    (hbound : ∀ m ≤ 526, |a m - rhsWeight (powWeight a) m| < (q : ℤ))
-    (he : (encode (q : ℤ) a 0 527 : ZMod (q^527)) =
-      finiteExpr (q : ZMod (q^527)) (encode (q : ℤ) a 0 527 : ZMod (q^527)) 526) :
-    ∀ m ≤ 526, a m = rhsWeight (powWeight a) m := by
-  let A : PowerSeries ℤ := PowerSeries.mk a
-  let e := evalTrunc (Int.castRingHom (ZMod (q^527))) (q : ZMod (q^527)) 526
-    (radix_nilpotent q 526)
-  have hea : e A = (encode (q : ℤ) a 0 527 : ZMod (q^527)) := by
-    simp only [e, evalTrunc_eq_encode, PowerSeries.coeff_mk, A]
-  have hex : e (X : PowerSeries ℤ) = (q : ZMod (q^527)) :=
-    evalTrunc_X _ _ _ _ (by decide)
-  let F := A - finiteExpr X A 526
-  have hf : e F = 0 := by
-    change e (A-finiteExpr X A 526) = 0
-    rw [map_sub, map_finiteExpr, hex, hea, sub_eq_zero]
-    exact he
-  rw [show e F = (encode (q : ℤ) (fun i => coeff i F) 0 527 : ZMod (q^527)) by
-    exact evalTrunc_eq_encode q F 526 (radix_nilpotent q 526),
-    ZMod.intCast_zmod_eq_zero_iff_dvd, Nat.cast_pow] at hf
-  have hF (m : ℕ) (hm : m < 527) :
-      coeff m F = a m - rhsWeight (powWeight a) m := by
-    simp only [F, map_sub, coeff_finiteExpr A m 526 (by omega), A, PowerSeries.coeff_mk]
-  have hb (m : ℕ) (hm : m < 527) : |coeff m F| < (q : ℤ) := by
-    rw [hF m hm]
-    exact hbound m (by omega)
-  intro m hm
-  have hsmall := encode_injective_bounded (by positivity : 0 < (q : ℤ))
-    (fun i => coeff i F) 0 527 (fun i hi => by simpa using hb i hi) hf m (by omega)
-  have hz : coeff m F = 0 := by simpa using hsmall
-  rwa [hF m (by omega), sub_eq_zero] at hz
+noncomputable def tm (A : PowerSeries ℚ) (n : ℕ) : PowerSeries ℚ :=
+  X ^ n * (1 + X ^ n * A) ^ n * u A n ^ (n+1)
 
-theorem candidate_agrees (a : ℕ → ℤ) {N : ℕ}
-    (h : ∀ m ≤ N, a m = rhsWeight (powWeight a) m) : ∀ m ≤ N, a m = solutionCoeff m := by
-  intro m hm
-  induction m using Nat.strong_induction_on with
-  | h m ih =>
-    rw [h m hm, solutionCoeff_rec m]
-    apply rhsWeight_congr
-    intro k r hk hr
-    rcases hr with hlt | rfl
-    · apply powWeight_congr
-      intro i hi
-      exact ih i (hi.trans_lt hlt) ((hi.trans hlt.le).trans hm)
-    · rfl
+noncomputable def G (N : ℕ) (A : PowerSeries ℚ) : PowerSeries ℚ := ∑ n ∈ Finset.range N, tm A n
 
-end A354124
+lemma tm_eq (A : PowerSeries ℚ) (n : ℕ) :
+    X ^ n * (1 + X ^ n * A) ^ n * ((1 + X ^ (n + 1) * A) ^ (n + 1))⁻¹ = tm A n := by
+  unfold tm
+  congr 1
+  symm
+  rw [PowerSeries.eq_inv_iff_mul_eq_one (by simp)]
+  rw [← mul_pow, mul_comm (u A n), u_mul, one_pow]
 
-namespace A354124
+lemma u_sub (A B : PowerSeries ℚ) (n : ℕ) :
+    u B n - u A n = -(X ^ (n+1) * (B - A) * (u A n * u B n)) := by
+  have ha := u_mul A n
+  have hb := u_mul B n
+  linear_combination (-(u B n)) * ha + (u A n) * hb
 
-def radix (bits : ℕ) : ℕ := 1 <<< bits
+lemma tm_sub (A B : PowerSeries ℚ) (n : ℕ) (hn : 1 ≤ n) :
+    ∃ v, tm B n - tm A n = X * (B - A) * (X * v) := by
+  obtain ⟨p, hp⟩ : (X ^ (n+1) * (B - A)) ∣ u B n ^ (n+1) - u A n ^ (n+1) := by
+    refine Dvd.dvd.trans ?_ (sub_dvd_pow_sub_pow _ _ _)
+    rw [u_sub]
+    exact (Dvd.intro _ rfl).neg_right
+  obtain ⟨q, hq⟩ : (X ^ n * (B - A)) ∣ (1 + X ^ n * B) ^ n - (1 + X ^ n * A) ^ n := by
+    refine Dvd.dvd.trans ?_ (sub_dvd_pow_sub_pow _ _ _)
+    exact ⟨1, by ring⟩
+  obtain ⟨k, rfl⟩ : ∃ k, n = k + 1 := ⟨n - 1, by omega⟩
+  refine ⟨X ^ (2*k+1) * (1 + X ^ (k+1) * B) ^ (k+1) * p + X ^ (2*k) * q * u A (k+1) ^ (k+1+1), ?_⟩
+  unfold tm
+  linear_combination (X ^ (k+1) * (1 + X ^ (k+1) * B) ^ (k+1)) * hp + (X ^ (k+1) * u A (k+1) ^ (k+1+1)) * hq
 
-def modulus (bits N : ℕ) : ℕ := 1 <<< (bits * (N + 1))
-
-theorem radix_eq (bits : ℕ) : radix bits = 2^bits := by simp [radix, Nat.shiftLeft_eq]
-
-theorem modulus_eq (bits N : ℕ) : modulus bits N = radix bits^(N+1) := by
-  simp [modulus, radix, Nat.shiftLeft_eq, pow_mul]
-
-private def keepBits (z : ℤ) (n : ℕ) : ℤ :=
-  match z with
-  | .ofNat a => .ofNat (a &&& ((1 <<< n) - 1))
-  | .negSucc a => .negSucc (a &&& ((1 <<< n) - 1))
-
-private theorem keepBits_cast (z : ℤ) (n : ℕ) :
-    (keepBits z n : ZMod (1 <<< n)) = (z : ZMod (1 <<< n)) := by
-  have hcut (a : ℕ) : a &&& ((1 <<< n) - 1) = a % (1 <<< n) := by
-    rw [Nat.shiftLeft_eq, one_mul, Nat.and_two_pow_sub_one_eq_mod]
-  cases z with
-  | ofNat a =>
-    simp only [keepBits, Int.ofNat_eq_natCast, Int.cast_natCast, hcut, ZMod.natCast_mod]
-  | negSucc a =>
-    simp only [keepBits, Int.negSucc_eq, Int.cast_neg, Int.cast_add, Int.cast_one,
-      Int.cast_natCast, hcut, ZMod.natCast_mod]
-
-private def sliceWidth (N k : ℕ) : ℕ := N+1-(2*k-2)
-
-private abbrev sliceMod (bits N k : ℕ) : ℕ := 1 <<< (bits*sliceWidth N k)
-
-private theorem sliceMod_eq (bits N k : ℕ) :
-    sliceMod bits N k = radix bits ^ sliceWidth N k := by
-  simp [sliceMod, radix, Nat.shiftLeft_eq, pow_mul]
-
-private def cacheSliced (bits N : ℕ) (a : ℤ) : ℕ → CoeffTable
-  | 0 => writeBits CoeffTable.empty [] 1
-  | k + 1 =>
-    let old := cacheSliced bits N a k
-    let width := bits*sliceWidth N (k+1)
-    let value := keepBits (keepBits (readBits old k.bits) width * keepBits a width) width
-    forceInt value (writeBits old (k+1).bits)
-
-private theorem read_cacheSliced (bits N : ℕ) (a : ℤ) (K j : ℕ) (hj : j ≤ K) :
-    (readBits (cacheSliced bits N a K) j.bits : ZMod (sliceMod bits N j)) =
-      (a : ZMod (sliceMod bits N j))^j := by
-  induction K generalizing j with
+lemma G_sub (A B : PowerSeries ℚ) (N : ℕ) :
+    ∃ w, constantCoeff w = 1 ∧ G (N+1) B - G (N+1) A = -(X * (B - A) * w) := by
+  induction N with
   | zero =>
-    have h : j = 0 := by omega
-    subst j
-    simp [cacheSliced, readBits, writeBits]
-  | succ K ih =>
-    simp only [cacheSliced, forceInt_eq, readBits_writeBits, bits_inj.eq_iff]
-    by_cases h : j = K+1
-    · subst j
-      rw [if_pos rfl]
-      change (_ : ZMod (1 <<< (bits*sliceWidth N (K+1)))) = _
-      rw [keepBits_cast, Int.cast_mul, keepBits_cast, keepBits_cast]
-      have hmod : sliceMod bits N (K+1) ∣ sliceMod bits N K := by
-        rw [sliceMod_eq, sliceMod_eq]
-        apply pow_dvd_pow
-        unfold sliceWidth
-        omega
-      let cast := ZMod.castHom hmod (ZMod (sliceMod bits N (K+1)))
-      have hcast := congrArg cast (ih K le_rfl)
-      simp only [map_intCast, map_pow] at hcast
-      rw [hcast, pow_succ]
-    · rw [if_neg h, ih j (by omega)]
+    refine ⟨u A 0 * u B 0, by simp [cc_u], ?_⟩
+    have e : ∀ C, G (0+1) C = u C 0 := by intro C; simp [G, tm]
+    have := u_sub A B 0
+    rw [e, e]
+    simpa using this
+  | succ N ih =>
+    obtain ⟨w, hw, h⟩ := ih
+    obtain ⟨v, hv⟩ := tm_sub A B (N+1) (by omega)
+    refine ⟨w - X * v, by simp [hw], ?_⟩
+    have e : ∀ C, G (N+1+1) C = G (N+1) C + tm C (N+1) := fun C => Finset.sum_range_succ _ _
+    rw [e, e]
+    linear_combination h + hv
 
-private theorem radix_modulus_nil (bits N : ℕ) :
-    (radix bits : ZMod (modulus bits N))^(N+1) = 0 := by
-  rw [← Nat.cast_pow, ← modulus_eq, ZMod.natCast_self]
+lemma G_coeff (A : PowerSeries ℚ) (m N : ℕ) (h : m + 1 ≤ N) : coeff m (G N A) = coeff m (G (m+1) A) := by
+  induction N, h using Nat.le_induction with
+  | base => rfl
+  | succ N hN ih =>
+    have e : G (N+1) A = G N A + tm A N := Finset.sum_range_succ _ _
+    rw [e, map_add, ih]
+    have : coeff m (tm A N) = 0 := by
+      unfold tm
+      rw [mul_assoc, coeff_X_pow_mul', if_neg (by omega)]
+    rw [this, add_zero]
 
-private theorem shift_zmod (bits d : ℕ) (M : ℕ) (a : ℤ) :
-    ((a <<< (bits*d) : ℤ) : ZMod M) = (radix bits : ZMod M)^d * (a : ZMod M) := by
-  simp [Int.shiftLeft_eq, radix_eq, pow_mul, mul_comm]
+lemma G_coeff_of_dvd (A B : PowerSeries ℚ) (p m : ℕ) (hd : X ^ p ∣ B - A) (hm : m ≤ p) :
+    coeff m (G (m+1) B) = coeff m (G (m+1) A) := by
+  obtain ⟨w, -, h⟩ := G_sub A B m
+  obtain ⟨c, hc⟩ := hd
+  have h2 : G (m+1) B = G (m+1) A - X ^ (p+1) * (c * w) := by
+    rw [hc] at h; linear_combination h
+  rw [h2, map_sub, coeff_X_pow_mul', if_neg (by omega), sub_zero]
 
-private theorem equal_after_factor {S M : ℕ} (f a b : ℤ)
-    (h : (a : ZMod S) = (b : ZMod S)) (hd : (M : ℤ) ∣ f * (S : ℤ)) :
-    (f : ZMod M) * (a : ZMod M) = (f : ZMod M) * (b : ZMod M) := by
-  have hz : ((a - b : ℤ) : ZMod S) = 0 := by simp [h]
-  have hdiv := (ZMod.intCast_zmod_eq_zero_iff_dvd _ _).1 hz
-  have hbig := hd.trans (mul_dvd_mul_left f hdiv)
-  have hzbig := (ZMod.intCast_zmod_eq_zero_iff_dvd _ _).2 hbig
-  simpa [mul_sub, sub_eq_zero] using hzbig
+lemma G_coeff_step (A : PowerSeries ℚ) (p : ℕ) (c : ℚ) :
+    coeff (p+1) (G (p+2) (A + X ^ p * C c)) = coeff (p+1) (G (p+2) A) - c := by
+  obtain ⟨w, hw, h⟩ := G_sub A (A + X ^ p * C c) (p+1)
+  have h2 : G (p+2) (A + X ^ p * C c) = G (p+2) A - X ^ (p+1) * (C c * w) := by
+    linear_combination h
+  rw [h2, map_sub, coeff_X_pow_mul', if_pos (le_refl _)]
+  simp [hw]
 
-private def shiftedCut (bits N d : ℕ) (a : ℤ) : ℤ :=
-  (keepBits a (bits*(N+1-d))) <<< (bits*d)
+noncomputable def dl (m : ℕ) : ℚ := if m = 0 then 1 else 0
 
-private theorem shiftedCut_cast (bits N d : ℕ) (a : ℤ) (hd : d ≤ N+1) :
-    (shiftedCut bits N d a : ZMod (modulus bits N)) =
-      (radix bits : ZMod (modulus bits N))^d * (a : ZMod (modulus bits N)) := by
-  rw [shiftedCut, shift_zmod]
-  have hdvd : modulus bits N ∣ radix bits^d * (1 <<< (bits*(N+1-d))) := by
-    have hpow : radix bits^(N+1-d) = 1 <<< (bits*(N+1-d)) := by
-      simp [radix, Nat.shiftLeft_eq, pow_mul]
-    rw [modulus_eq, ← hpow, ← pow_add, Nat.add_sub_of_le hd]
-  have hdvd' : (modulus bits N : ℤ) ∣ (radix bits : ℤ)^d *
-      ((1 <<< (bits*(N+1-d)) : ℕ) : ℤ) := by exact_mod_cast hdvd
-  have he := equal_after_factor ((radix bits : ℤ)^d) _ _ (keepBits_cast a _) hdvd'
-  simpa only [Int.cast_pow, Int.cast_natCast] using he
+noncomputable def sq (L : PowerSeries ℚ) (p : ℕ) : ℕ → PowerSeries ℚ
+  | 0 => L
+  | k+1 => sq L p k + X ^ (p+k) * C (coeff (p+k+1) (G (p+k+2) (sq L p k)))
 
-private theorem slicedTerm_cast (bits N : ℕ) (a w : ℤ) (K k d : ℕ)
-    (hk : k ≤ K) (hd : d ≤ N+1) (hkd : 2*k-2 ≤ d) :
-    (shiftedCut bits N d (w * readBits (cacheSliced bits N a K) k.bits) :
-        ZMod (modulus bits N)) =
-      (w : ZMod (modulus bits N)) * ((radix bits : ZMod (modulus bits N))^d *
-        (a : ZMod (modulus bits N))^k) := by
-  rw [shiftedCut_cast _ _ _ _ hd]
-  have hr : ((w * readBits (cacheSliced bits N a K) k.bits : ℤ) : ZMod (sliceMod bits N k)) =
-      ((w * a^k : ℤ) : ZMod (sliceMod bits N k)) := by
-    rw [Int.cast_mul, Int.cast_mul, Int.cast_pow, read_cacheSliced _ _ _ _ _ hk]
-  have hdvd : modulus bits N ∣ radix bits^d * sliceMod bits N k := by
-    rw [modulus_eq, sliceMod_eq, ← pow_add]
-    apply pow_dvd_pow
-    unfold sliceWidth
-    omega
-  have hdvd' : (modulus bits N : ℤ) ∣ (radix bits : ℤ)^d*(sliceMod bits N k : ℤ) := by
-    exact_mod_cast hdvd
-  have hc := equal_after_factor ((radix bits : ℤ)^d) _ _ hr hdvd'
-  push_cast at hc ⊢
-  rw [hc]
-  ring
+lemma sq_inv (L : PowerSeries ℚ) (p : ℕ) (hL : ∀ m ≤ p, coeff m (G (m+1) L) = dl m) (k : ℕ) :
+    ∀ m ≤ p + k, coeff m (G (m+1) (sq L p k)) = dl m := by
+  induction k with
+  | zero => exact hL
+  | succ k ih =>
+    intro m hm
+    rcases Nat.lt_or_ge m (p+k+1) with h | h
+    · rw [G_coeff_of_dvd (sq L p k) _ (p+k) m ?_ (by omega)]
+      · exact ih m (by omega)
+      · rw [sq, add_sub_cancel_left]; exact dvd_mul_right _ _
+    · obtain rfl : m = p+k+1 := by omega
+      rw [sq]
+      have := G_coeff_step (sq L p k) (p+k) (coeff (p+k+1) (G (p+k+2) (sq L p k)))
+      rw [this]
+      simp [dl]
 
-/-- Evaluates the finite expression with shorter power residues at larger exponents and
-cuts the summands before shifting them into the packed integer. -/
-def packedEval (bits N : ℕ) (a : ℤ) : ℤ :=
-  let powers := cacheSliced bits N a ((N+2)/2)
-  sumUp (fun t =>
-    let b := t + 1
-    sumUp (fun i =>
-      sumUp (fun j =>
-        let d := degreeShift b i j
-        let k := i + j
-        let w := (binomial b i : ℤ) * (altSign j * (binomial (b+j) j : ℤ))
-        shiftedCut bits N d (w * readBits powers k.bits) +
-          if d < N then shiftedCut bits N (d+1) (w * readBits powers (k+1).bits) else 0)
-        (rightBound b N i + 1))
-      (leftBound b N + 1))
-    (N+1)
+lemma sq_dvd (L : PowerSeries ℚ) (p k l : ℕ) (h : k ≤ l) : X ^ (p+k) ∣ sq L p l - sq L p k := by
+  induction l, h using Nat.le_induction with
+  | base => simp
+  | succ l hl ih =>
+    have : sq L p (l+1) - sq L p k = (sq L p l - sq L p k) + X ^ (p+l) * C (coeff (p+l+1) (G (p+l+2) (sq L p l))) := by
+      rw [sq]; ring
+    rw [this]
+    exact dvd_add ih (Dvd.dvd.mul_right (pow_dvd_pow _ (by omega)) _)
 
-private theorem frontier_shift {b i j m : ℕ}
-    (hb : b ∈ Finset.Icc 1 (m+1)) (hi : i ∈ Finset.range (leftBound b m+1))
-    (hj : j ∈ Finset.range (rightBound b m i+1)) :
-    degreeShift b i j ≤ m ∧ 2*(i+j) ≤ degreeShift b i j+1 := by
-  have hil := (leftLimit hb).1 (Finset.mem_range_succ_iff.1 hi)
-  refine ⟨(rightLimit hil.2).1 (Finset.mem_range_succ_iff.1 hj), ?_⟩
-  have hb1 := (Finset.mem_Icc.1 hb).1
-  have hj' : 2*j ≤ (b+1)*j := Nat.mul_le_mul_right j (by omega)
-  unfold degreeShift
-  by_cases h : b = 1
-  · subst b
-    simp only [Nat.reduceSub, zero_add, one_mul] at *
-    omega
-  · have hi' : 2*i ≤ b*i := Nat.mul_le_mul_right i (by omega)
-    omega
+lemma sq_coeff (L : PowerSeries ℚ) (p k l i : ℕ) (h : k ≤ l) (hi : i < p + k) :
+    coeff i (sq L p l) = coeff i (sq L p k) := by
+  have := (X_pow_dvd_iff.mp (sq_dvd L p k l h)) i hi
+  rw [map_sub] at this
+  linarith
 
-theorem packedEval_eq (bits N : ℕ) (a : ℤ) :
-    (packedEval bits N a : ZMod (modulus bits N)) =
-      finiteExpr (radix bits : ZMod (modulus bits N)) (a : ZMod (modulus bits N)) N := by
-  classical
-  unfold packedEval finiteExpr
-  simp only [sumUp_eq, Int.cast_sum, binomial_eq, altSign_eq]
-  apply Finset.sum_bij (fun t _ => t+1)
-  · intro t ht
-    simp only [Finset.mem_range, Finset.mem_Icc] at *
-    omega
-  · intro t _ u _ h
-    omega
-  · intro b hb
-    simp only [Finset.mem_Icc] at hb
-    exact ⟨b-1, Finset.mem_range.mpr (by omega), by omega⟩
-  · intro t ht
-    have hb : t+1 ∈ Finset.Icc 1 (N+1) := by
-      simp only [Finset.mem_range, Finset.mem_Icc] at *
-      omega
-    apply Finset.sum_congr rfl
+theorem exists_sol (L : PowerSeries ℚ) (p : ℕ) (hL : ∀ m ≤ p, coeff m (G (m+1) L) = dl m) :
+    ∃ A, OMA.S_oeis_a354124.IsGF A ∧ ∀ i < p, coeff i A = coeff i L := by
+  let A : PowerSeries ℚ := PowerSeries.mk fun i => coeff i (sq L p (i+1))
+  have hA : ∀ k, X ^ (p+k) ∣ A - sq L p k := by
+    intro k
+    rw [X_pow_dvd_iff]
     intro i hi
-    apply Finset.sum_congr rfl
-    intro j hj
-    obtain ⟨hd, hk⟩ := frontier_shift hb hi hj
-    let w : ℤ := (chooseExact (t+1) i : ℤ) *
-      ((-1 : ℤ)^j * (chooseExact (t+1+j) j : ℤ))
-    let d := degreeShift (t+1) i j
-    let k := i+j
-    let M := modulus bits N
-    let p := cacheSliced bits N a ((N+2)/2)
-    let w0 : ZMod M := (chooseExact (t+1) i : ZMod M) *
-      ((-1 : ZMod M)^j * (chooseExact (t+1+j) j : ZMod M))
-    change ((shiftedCut bits N d (w * readBits p k.bits) +
-      (if d < N then shiftedCut bits N (d+1) (w * readBits p (k+1).bits) else 0) : ℤ) : ZMod M) =
-      w0 * ((radix bits : ZMod M)^d * (a : ZMod M)^k +
-        (radix bits : ZMod M)^(d+1) * (a : ZMod M)^(k+1))
-    have hw : w0 = (w : ZMod M) := by simp [w0, w]
-    rw [hw, Int.cast_add]
-    have hdp : d ≤ N := hd
-    have hkp : 2*k ≤ d+1 := hk
-    have hfirst := slicedTerm_cast bits N a w ((N+2)/2) k d (by omega) (by omega) (by omega)
-    change ((shiftedCut bits N d (w * readBits p k.bits) : ℤ) : ZMod M) = _ at hfirst
-    rw [hfirst]
-    by_cases h : d < N
-    · rw [if_pos h]
-      have hsecond := slicedTerm_cast bits N a w ((N+2)/2) (k+1) (d+1)
-        (by omega) (by omega) (by omega)
-      change ((shiftedCut bits N (d+1) (w * readBits p (k+1).bits) : ℤ) : ZMod M) = _ at hsecond
-      rw [hsecond]
-      ring
-    · have he : d = N := by omega
-      rw [if_neg h, Int.cast_zero, add_zero, he, radix_modulus_nil]
-      ring
+    rw [map_sub, coeff_mk]
+    rcases le_total k (i+1) with h | h
+    · rw [sq_coeff L p k (i+1) i h hi, sub_self]
+    · rw [sq_coeff L p (i+1) k i h (by omega), sub_self]
+  refine ⟨A, ?_, ?_⟩
+  · intro m
+    have e : ∑ n ∈ Finset.range (m + 1),
+        X ^ n * (1 + X ^ n * A) ^ n * ((1 + X ^ (n + 1) * A) ^ (n + 1))⁻¹ = G (m+1) A :=
+      Finset.sum_congr rfl fun n _ => tm_eq A n
+    rw [e, G_coeff_of_dvd (sq L p m) A (p+m) m (hA m) (by omega), sq_inv L p hL m m (by omega)]
+    rfl
+  · intro i hi
+    have := (X_pow_dvd_iff.mp (hA 0)) i hi
+    rw [map_sub] at this
+    have e : sq L p 0 = L := rfl
+    rw [e] at this
+    linarith
+end OMA354
+open PowerSeries
+namespace OMA354
 
-/-- Pack a list without recomputing powers of the radix. -/
-def encodeList (bits : ℕ) : List ℤ → ℤ
+/-! part 2 : evaluation at a nilpotent -/
+section ev
+variable {R : Type*} [CommRing R]
+
+noncomputable def ev (M : ℕ) (x : R) (f : PowerSeries ℤ) : R :=
+  (trunc M f).eval₂ (Int.castRingHom R) x
+
+lemma ev_eq (M : ℕ) (x : R) (f : PowerSeries ℤ) :
+    ev M x f = ∑ i ∈ Finset.range M, ((coeff i f : ℤ) : R) * x ^ i := by
+  unfold ev
+  rw [eval₂_trunc_eq_sum_range]
+  rfl
+
+lemma ev_poly (M : ℕ) (x : R) (hx : x ^ M = 0) (p : Polynomial ℤ) :
+    ev M x (p : PowerSeries ℤ) = p.eval₂ (Int.castRingHom R) x := by
+  rw [ev_eq, Polynomial.eval₂_eq_sum_range' (Int.castRingHom R) (n := M + (p.natDegree + 1)) (by omega),
+    Finset.sum_range_add]
+  rw [Finset.sum_eq_zero (s := Finset.range (p.natDegree+1)), add_zero]
+  · refine Finset.sum_congr rfl fun i _ => ?_
+    rw [Polynomial.coeff_coe]; rfl
+  · intro i _
+    rw [pow_add, hx]; ring
+
+lemma ev_mul (M : ℕ) (x : R) (hx : x ^ M = 0) (f g : PowerSeries ℤ) :
+    ev M x (f * g) = ev M x f * ev M x g := by
+  have h1 : ev M x (f * g) = ev M x ((trunc M f * trunc M g : Polynomial ℤ) : PowerSeries ℤ) := by
+    unfold ev
+    rw [Polynomial.coe_mul, trunc_trunc_mul_trunc]
+  rw [h1, ev_poly M x hx, Polynomial.eval₂_mul]
+  rfl
+
+noncomputable def evh (M : ℕ) (x : R) (hx : x ^ M = 0) : PowerSeries ℤ →+* R where
+  toFun := ev M x
+  map_one' := by
+    have := ev_poly M x hx 1
+    simpa using this
+  map_zero' := by
+    have := ev_poly M x hx 0
+    simpa using this
+  map_add' f g := by
+    simp only [ev, map_add, Polynomial.eval₂_add]
+  map_mul' := ev_mul M x hx
+
+lemma evh_X (M : ℕ) (x : R) (hx : x ^ M = 0) : evh M x hx X = x := by
+  have := ev_poly M x hx Polynomial.X
+  rw [Polynomial.coe_X, Polynomial.eval₂_X] at this
+  exact this
+end ev
+
+/-! weighted norm -/
+noncomputable def nm (m : ℕ) (f : PowerSeries ℤ) : ℚ := ∑ i ∈ Finset.range m, |((coeff i f : ℤ) : ℚ)| * (1/8) ^ i
+
+lemma nm_nonneg (m : ℕ) (f : PowerSeries ℤ) : 0 ≤ nm m f := by
+  unfold nm; positivity
+
+lemma nm_add (m : ℕ) (f g : PowerSeries ℤ) : nm m (f + g) ≤ nm m f + nm m g := by
+  unfold nm
+  rw [← Finset.sum_add_distrib]
+  refine Finset.sum_le_sum fun i _ => ?_
+  rw [← add_mul]
+  refine mul_le_mul_of_nonneg_right ?_ (by positivity)
+  rw [map_add, Int.cast_add]
+  exact abs_add_le _ _
+
+lemma nm_neg (m : ℕ) (f : PowerSeries ℤ) : nm m (-f) = nm m f := by
+  unfold nm
+  refine Finset.sum_congr rfl fun i _ => ?_
+  rw [map_neg, Int.cast_neg, abs_neg]
+
+lemma nm_mul (m : ℕ) (f g : PowerSeries ℤ) : nm m (f * g) ≤ nm m f * nm m g := by
+  unfold nm
+  have h1 : ∀ i ∈ Finset.range m, |((coeff i (f*g) : ℤ) : ℚ)| * (1/8) ^ i ≤
+      ∑ p ∈ Finset.HasAntidiagonal.antidiagonal i, (|((coeff p.1 f : ℤ) : ℚ)| * (1/8)^p.1) * (|((coeff p.2 g : ℤ) : ℚ)| * (1/8)^p.2) := by
+    intro i _
+    rw [coeff_mul, Int.cast_sum]
+    refine le_trans (mul_le_mul_of_nonneg_right (Finset.abs_sum_le_sum_abs _ _) (by positivity)) ?_
+    rw [Finset.sum_mul]
+    refine Finset.sum_le_sum fun p hp => le_of_eq ?_
+    rw [← Finset.HasAntidiagonal.mem_antidiagonal.mp hp, Int.cast_mul, abs_mul, pow_add]; ring
+  refine le_trans (Finset.sum_le_sum h1) ?_
+  rw [Finset.sum_sigma', Finset.sum_mul_sum, ← Finset.sum_product']
+  refine le_trans (le_of_eq ?_) (Finset.sum_le_sum_of_subset_of_nonneg
+    (s := ((Finset.range m).sigma fun i => Finset.HasAntidiagonal.antidiagonal i).image fun p => p.2) ?_ ?_)
+  · rw [Finset.sum_image]
+    rintro ⟨i, a⟩ ha ⟨j, b⟩ hb h
+    simp only [Finset.coe_sigma, Set.mem_sigma_iff, Finset.mem_coe, Finset.HasAntidiagonal.mem_antidiagonal] at ha hb
+    obtain rfl : a = b := h
+    obtain rfl : i = j := by rw [← ha.2, ← hb.2]
+    rfl
+  · intro q hq
+    simp only [Finset.mem_image, Finset.mem_sigma, Finset.mem_range, Finset.HasAntidiagonal.mem_antidiagonal, Finset.mem_product] at *
+    obtain ⟨p, ⟨h1, h2⟩, rfl⟩ := hq
+    omega
+  · intros; positivity
+
+lemma nm_one (m : ℕ) : nm m 1 ≤ 1 := by
+  unfold nm
+  rcases m with _ | m
+  · simp
+  · rw [Finset.sum_range_succ', Finset.sum_eq_zero]
+    · simp
+    · intro i _; rw [coeff_one]; simp
+
+lemma nm_X (m : ℕ) : nm m X ≤ 1/8 := by
+  unfold nm
+  refine le_trans (Finset.sum_le_sum_of_subset_of_nonneg (Finset.range_mono (show m ≤ m + 2 by omega))
+    (fun _ _ _ => by positivity)) ?_
+  rw [Finset.sum_range_succ', Finset.sum_range_succ', Finset.sum_eq_zero]
+  · simp [coeff_X]
+  · intro i _; rw [coeff_X]; simp
+
+lemma nm_pow (m : ℕ) (f : PowerSeries ℤ) (c : ℚ) (hf : nm m f ≤ c) (n : ℕ) : nm m (f ^ n) ≤ c ^ n := by
+  have hc := (nm_nonneg m f).trans hf
+  induction n with
+  | zero => simpa using nm_one m
+  | succ n ih =>
+    rw [pow_succ, pow_succ]
+    exact (nm_mul _ _ _).trans (mul_le_mul ih hf (nm_nonneg _ _) (by positivity))
+
+lemma nm_mul_le (m : ℕ) (f g : PowerSeries ℤ) (c d : ℚ) (hf : nm m f ≤ c) (hg : nm m g ≤ d) :
+    nm m (f * g) ≤ c * d :=
+  (nm_mul _ _ _).trans (mul_le_mul hf hg (nm_nonneg _ _) ((nm_nonneg m f).trans hf))
+
+lemma nm_inv (m : ℕ) (w v : PowerSeries ℤ) (h : (1 + w) * v = 1) (hw : nm m w ≤ 1/4) :
+    nm m v ≤ 4/3 := by
+  have e : v = 1 + -(w * v) := by linear_combination h
+  have h1 : nm m v ≤ 1 + 1/4 * nm m v := by
+    calc nm m v = nm m (1 + -(w * v)) := by rw [← e]
+      _ ≤ nm m 1 + nm m (-(w*v)) := nm_add _ _ _
+      _ ≤ 1 + 1/4 * nm m v := by
+        rw [nm_neg]
+        exact add_le_add (nm_one m) (nm_mul_le _ _ _ _ _ hw le_rfl)
+  linarith
+
+/-- integer version -/
+noncomputable def uz (A : PowerSeries ℤ) (n : ℕ) : PowerSeries ℤ := invOfUnit (1 + X ^ (n+1) * A) 1
+
+lemma uz_mul (A : PowerSeries ℤ) (n : ℕ) : (1 + X ^ (n+1) * A) * uz A n = 1 :=
+  mul_invOfUnit _ _ (by simp)
+
+noncomputable def E (N : ℕ) (A : PowerSeries ℤ) : PowerSeries ℤ :=
+  ∑ n ∈ Finset.range N, X ^ n * (1 + X ^ n * A) ^ n * uz A n ^ (n+1)
+
+lemma E_nm (m N : ℕ) (A : PowerSeries ℤ) (hA : nm m A ≤ 2) : nm m (E N A) ≤ 2 := by
+  have key : nm m (E N A) ≤ 2 * (1 - (1/3 : ℚ)^N) := by
+    induction N with
+    | zero =>
+      simp [E, nm]
+    | succ N ih =>
+      have e : E (N+1) A = E N A + X ^ N * (1 + X ^ N * A) ^ N * uz A N ^ (N+1) := Finset.sum_range_succ _ _
+      have hx : nm m (X ^ N) ≤ (1/8)^N := nm_pow _ _ _ (nm_X m) N
+      have hs : nm m ((1 + X ^ N * A) ^ N) ≤ (5/4)^N := by
+        rcases Nat.eq_zero_or_pos N with rfl | hN
+        · simpa using nm_one m
+        · refine nm_pow _ _ _ ?_ N
+          refine (nm_add _ _ _).trans ?_
+          have h1 := nm_mul_le m (X^N) A _ _ hx hA
+          have h2 : (1/8 : ℚ)^N ≤ (1/8)^1 := pow_le_pow_of_le_one (by norm_num) (by norm_num) hN
+          have := nm_one m
+          linarith
+      have hu : nm m (uz A N ^ (N+1)) ≤ (4/3)^(N+1) := by
+        refine nm_pow _ _ _ (nm_inv m _ _ (uz_mul A N) ?_) _
+        have h1 := nm_mul_le m (X^(N+1)) A _ _ (nm_pow _ _ _ (nm_X m) (N+1)) hA
+        have h2 : (1/8 : ℚ)^(N+1) ≤ (1/8)^1 := pow_le_pow_of_le_one (by norm_num) (by norm_num) (by omega)
+        linarith
+      have h3 := nm_mul_le m _ _ _ _ (nm_mul_le m _ _ _ _ hx hs) hu
+      have h4 : (1/8 : ℚ)^N * (5/4)^N * (4/3)^(N+1) ≤ 4/3 * (1/3)^N := by
+        rw [pow_succ, ← mul_assoc, ← mul_pow, ← mul_pow]
+        have : ((1/8 : ℚ) * (5/4) * (4/3))^N ≤ (1/3)^N := pow_le_pow_left₀ (by norm_num) (by norm_num) N
+        linarith
+      rw [e]
+      refine (nm_add _ _ _).trans ?_
+      rw [pow_succ (1/3 : ℚ) N]
+      linarith
+  have : (0:ℚ) ≤ (1/3)^N := by positivity
+  linarith
+
+lemma coeff_le (m i : ℕ) (hi : i < m) (f : PowerSeries ℤ) (c : ℚ) (hf : nm m f ≤ c) :
+    |((coeff i f : ℤ) : ℚ)| ≤ c * 8 ^ i := by
+  have h1 : |((coeff i f : ℤ) : ℚ)| * (1/8) ^ i ≤ nm m f :=
+    Finset.single_le_sum (f := fun i => |((coeff i f : ℤ) : ℚ)| * (1/8) ^ i)
+      (fun _ _ => by positivity) (Finset.mem_range.mpr hi)
+  have h2 : |((coeff i f : ℤ) : ℚ)| = |((coeff i f : ℤ) : ℚ)| * (1/8) ^ i * 8 ^ i := by
+    rw [mul_assoc, ← mul_pow]; norm_num
+  rw [h2]
+  exact mul_le_mul_of_nonneg_right (h1.trans hf) (by positivity)
+
+lemma digits (b : ℤ) (hb : 0 < b) : ∀ (M : ℕ) (e : ℕ → ℤ), (∀ i < M, |e i| < b) →
+    b ^ M ∣ ∑ i ∈ Finset.range M, e i * b ^ i → ∀ i < M, e i = 0 := by
+  intro M
+  induction M with
+  | zero => intro e _ _ i hi; omega
+  | succ M ih =>
+    intro e he hd
+    have hs : ∑ i ∈ Finset.range (M+1), e i * b ^ i = b * (∑ i ∈ Finset.range M, e (i+1) * b ^ i) + e 0 := by
+      rw [Finset.sum_range_succ', Finset.mul_sum, pow_zero, mul_one]
+      congr 1
+      refine Finset.sum_congr rfl fun i _ => by ring
+    rw [hs] at hd
+    have h0 : e 0 = 0 := by
+      refine Int.eq_zero_of_abs_lt_dvd ?_ (he 0 (by omega))
+      have : b ∣ b * (∑ i ∈ Finset.range M, e (i+1) * b ^ i) + e 0 := (dvd_pow_self b (by omega)).trans hd
+      exact (dvd_add_right (dvd_mul_right _ _)).mp this
+    rw [h0, add_zero, pow_succ, mul_comm] at hd
+    have h2 := ih (fun i => e (i+1)) (fun i hi => he (i+1) (by omega)) ((mul_dvd_mul_iff_left hb.ne').mp hd)
+    intro i hi
+    rcases i with _ | i
+    · exact h0
+    · exact h2 i (by omega)
+end OMA354
+
+namespace OMA354
+def pe (b : ℤ) : List ℤ → ℤ
   | [] => 0
-  | a :: rest => a + (encodeList bits rest <<< bits)
+  | a :: l => a + b * pe b l
 
-private theorem encode_cons_offset (q a : ℤ) (as : List ℤ) (start length : ℕ) :
-    encode q (fun i => as[i]?.getD 0) start length =
-      encode q (fun i => (a::as)[i]?.getD 0) (start+1) length := by
-  induction length generalizing start with
-  | zero => rfl
-  | succ length ih => simp only [encode, List.getElem?_cons_succ, ih]
+def pm (q : ℕ) : ℕ → ℕ → ℕ → ℕ
+  | 0, a, n => a ^ n % q
+  | f+1, a, n => bif Nat.beq n 0 then 1 % q else
+      bif Nat.beq (n % 2) 1 then pm q f (a * a % q) (n / 2) * a % q else pm q f (a * a % q) (n / 2)
 
-theorem encodeList_eq (bits : ℕ) (as : List ℤ) :
-    encodeList bits as =
-      encode (radix bits : ℤ) (fun i => as[i]?.getD 0) 0 as.length := by
-  induction as with
-  | nil => rfl
-  | cons a as ih =>
-    simp only [encodeList, List.length_cons, encode, List.getElem?_cons_zero, Option.getD_some]
-    rw [ih, Int.shiftLeft_eq, radix_eq, Nat.cast_pow, Nat.cast_ofNat, mul_comm]
-    congr 2
-    exact encode_cons_offset _ _ _ _ _
+def iv (q t : ℕ) : ℕ → ℕ → ℕ
+  | 0, y => y
+  | f+1, y => bif Nat.beq (t * y % q) 1 then y else iv q t f (y * (q + 2 - t * y % q) % q)
 
-/-- Check the integer coefficient bound by carrying the current power of four. -/
-def smallList (limit : ℤ) : List ℤ → Bool
-  | [] => true
-  | a :: rest => decide (|a| ≤ limit) && smallList (4*limit) rest
+def run (b M β : ℕ) : ℕ → ℕ → ℕ → ℕ
+  | 0, _, acc => acc % b ^ M
+  | f+1, n, acc =>
+    bif Nat.beq ((1 + b ^ (n+1) * β) * iv (b ^ (M - n)) (1 + b ^ (n+1) * β) 12 1 % b ^ (M - n)) 1 then
+      run b M β f (n+1) (acc + b ^ n *
+        (pm (b ^ (M - n)) 10 (1 + b ^ n * β) n * pm (b ^ (M - n)) 10 (iv (b ^ (M - n)) (1 + b ^ (n+1) * β) 12 1) (n+1) % b ^ (M - n)))
+    else 0
 
-theorem smallList_getElem (as : List ℤ) (limit : ℤ) (hl : 0 ≤ limit)
-    (hs : smallList limit as = true) (i : ℕ) :
-    |as[i]?.getD 0| ≤ limit * (4 : ℤ)^i := by
-  induction as generalizing limit i with
-  | nil => simpa using hl
-  | cons a as ih =>
-    simp only [smallList, Bool.and_eq_true, decide_eq_true_eq] at hs
-    cases i with
-    | zero => simpa using hs.1
-    | succ i =>
-      simpa [pow_succ, mul_left_comm, mul_comm, mul_assoc] using
-        ih (4*limit) (by positivity) hs.2 i
+lemma pm_spec (q f : ℕ) : ∀ a n, pm q f a n ≡ a ^ n [MOD q] := by
+  induction f with
+  | zero => intro a n; exact Nat.mod_modEq _ _
+  | succ f ih =>
+    intro a n
+    rw [pm]
+    rcases Nat.eq_zero_or_pos n with rfl | hn
+    · simpa using Nat.mod_modEq 1 q
+    · have h0 : Nat.beq n 0 = false := by
+        cases n with
+        | zero => omega
+        | succ n => rfl
+      rw [h0, cond_false]
+      have h1 : pm q f (a * a % q) (n / 2) ≡ (a * a) ^ (n / 2) [MOD q] :=
+        (ih _ _).trans ((Nat.mod_modEq _ _).pow _)
+      have h2 : (a * a) ^ (n / 2) = a ^ (2 * (n / 2)) := by rw [pow_mul, pow_two]
+      rcases Nat.mod_two_eq_zero_or_one n with h | h
+      · have h3 : Nat.beq (n % 2) 1 = false := by rw [h]; rfl
+        rw [h3, cond_false]
+        have : 2 * (n / 2) = n := by omega
+        rw [h2, this] at h1
+        exact h1
+      · have h3 : Nat.beq (n % 2) 1 = true := by rw [h]; rfl
+        rw [h3, cond_true]
+        have : n = 2 * (n / 2) + 1 := by omega
+        have h4 : a ^ n = (a * a) ^ (n / 2) * a := by rw [h2, ← pow_succ, ← this]
+        rw [h4]
+        exact (Nat.mod_modEq _ _).trans (h1.mul_right a)
 
-def packedCheck (bits N : ℕ) (as : List ℤ) : Bool :=
-  forceInt (encodeList bits as) fun a =>
-    let M := (modulus bits N : ℤ)
-    decide (packedEval bits N a % M = a % M)
+lemma shift_eq (b M n a c : ℕ) (hn : n ≤ M) (h : a ≡ c [MOD b ^ (M - n)]) :
+    (b : ZMod (b ^ M)) ^ n * (a : ZMod (b ^ M)) = (b : ZMod (b ^ M)) ^ n * (c : ZMod (b ^ M)) := by
+  have h1 : b ^ n * a ≡ b ^ n * c [MOD b ^ n * b ^ (M - n)] := Nat.ModEq.mul_left' _ h
+  rw [← pow_add, Nat.add_sub_cancel' hn] at h1
+  have := (ZMod.natCast_eq_natCast_iff _ _ _).mpr h1
+  push_cast at this
+  exact this
 
-theorem packedCheck_sound {bits N : ℕ} {as : List ℤ} (h : packedCheck bits N as = true) :
-    (encodeList bits as : ZMod (modulus bits N)) =
-      finiteExpr (radix bits : ZMod (modulus bits N))
-        (encodeList bits as : ZMod (modulus bits N)) N := by
-  rw [← packedEval_eq]
-  simp only [packedCheck, forceInt_eq, decide_eq_true_eq] at h
-  have hh := congrArg (fun x : ℤ => (x : ZMod (modulus bits N))) h.symm
-  simpa only [ZMod.intCast_mod] using hh
+lemma run_spec (b M β : ℕ) (υ : ℕ → ZMod (b ^ M))
+    (hυ : ∀ k < M, (1 + (b : ZMod (b ^ M)) ^ (k+1) * (β : ZMod (b ^ M))) * υ k = 1) :
+    ∀ f n acc, n + f = M → run b M β f n acc = 1 →
+    (acc : ZMod (b ^ M)) + ∑ k ∈ Finset.range f,
+      (b : ZMod (b ^ M)) ^ (n+k) * (1 + (b : ZMod (b ^ M)) ^ (n+k) * (β : ZMod (b ^ M))) ^ (n+k) * υ (n+k) ^ (n+k+1) = 1 := by
+  intro f
+  induction f with
+  | zero =>
+    intro n acc _ h
+    rw [run] at h
+    have : ((acc % b ^ M : ℕ) : ZMod (b ^ M)) = ((1 : ℕ) : ZMod (b ^ M)) := by rw [h]
+    rw [ZMod.natCast_mod] at this
+    simpa using this
+  | succ f ih =>
+    intro n acc hn h
+    rw [run] at h
+    set y := iv (b ^ (M - n)) (1 + b ^ (n+1) * β) 12 1 with hy
+    rcases hc : Nat.beq ((1 + b ^ (n+1) * β) * y % b ^ (M - n)) 1 with _ | _
+    · rw [hc, cond_false] at h
+      exact absurd h (by norm_num)
+    · rw [hc, cond_true] at h
+      have h2 := ih _ _ (by omega) h
+      have hc2 : (1 + b ^ (n+1) * β) * y ≡ 1 [MOD b ^ (M - n)] := by
+        have := Nat.eq_of_beq_eq_true hc
+        have h4 := Nat.mod_modEq ((1 + b ^ (n+1) * β) * y) (b ^ (M - n))
+        rw [this] at h4
+        exact h4.symm
+      have ht := shift_eq b M n _ _ (by omega) hc2
+      push_cast at ht
+      have hu := hυ n (by omega)
+      have hy1 : (b : ZMod (b ^ M)) ^ n * (y : ZMod (b ^ M)) = (b : ZMod (b ^ M)) ^ n * υ n := by
+        linear_combination (υ n) * ht - (b : ZMod (b ^ M)) ^ n * (y : ZMod (b ^ M)) * hu
+      have hyk : ∀ k : ℕ, (b : ZMod (b ^ M)) ^ n * (y : ZMod (b ^ M)) ^ k = (b : ZMod (b ^ M)) ^ n * υ n ^ k := by
+        intro k
+        induction k with
+        | zero => simp
+        | succ k ihk =>
+          rw [pow_succ, pow_succ]
+          linear_combination (y : ZMod (b ^ M)) * ihk + υ n ^ k * hy1
+      have hv := shift_eq b M n _ _ (by omega) ((Nat.mod_modEq
+        (pm (b ^ (M - n)) 10 (1 + b ^ n * β) n * pm (b ^ (M - n)) 10 y (n+1)) (b ^ (M - n))).trans
+        ((pm_spec (b ^ (M-n)) 10 (1 + b ^ n * β) n).mul (pm_spec (b ^ (M-n)) 10 y (n+1))))
+      rw [Finset.sum_range_succ', Nat.add_zero]
+      refine Eq.trans ?_ h2
+      have e1 : ∀ k, n + (k+1) = n+1+k := by intro k; omega
+      rw [Finset.sum_congr rfl (fun k (_ : k ∈ Finset.range f) => by rw [e1 k] :
+        ∀ k ∈ Finset.range f, (b : ZMod (b ^ M)) ^ (n+(k+1)) * (1 + (b : ZMod (b ^ M)) ^ (n+(k+1)) * (β : ZMod (b ^ M))) ^ (n+(k+1)) * υ (n+(k+1)) ^ (n+(k+1)+1)
+          = (b : ZMod (b ^ M)) ^ (n+1+k) * (1 + (b : ZMod (b ^ M)) ^ (n+1+k) * (β : ZMod (b ^ M))) ^ (n+1+k) * υ (n+1+k) ^ (n+1+k+1))]
+      push_cast at hv ⊢
+      linear_combination -hv - (1 + (b : ZMod (b ^ M)) ^ n * (β : ZMod (b ^ M))) ^ n * hyk (n+1)
 
-theorem packedCheck_prefix526 (bits : ℕ) (as : List ℤ)
-    (hlen : as.length = 527) (hsmall : smallList 1 as = true)
-    (hrad : (radix bits : ℤ) = (2 : ℤ)^1632)
-    (hcheck : packedCheck bits 526 as = true) :
-    solutionCoeff 526 = as[526]?.getD 0 := by
-  let a : ℕ → ℤ := fun i => as[i]?.getD 0
-  have ha (i : ℕ) : |a i| ≤ (4 : ℤ)^i := by
-    simpa [a] using smallList_getElem as 1 (by decide) hsmall i
-  have hp := packedCheck_sound hcheck
-  rw [encodeList_eq, hlen] at hp
-  have hbase : 0 < radix bits := by
-    have hr0 : 0 < (radix bits : ℤ) := by
-      rw [hrad]
-      exact pow_pos (by decide) _
-    exact_mod_cast hr0
-  have hbound (m : ℕ) (hm : m ≤ 526) :
-      |a m - rhsWeight (powWeight a) m| < (radix bits : ℤ) := by
-    rw [hrad]
-    exact residual_abs_bound_526 a ha hm
-  have hmod : radix bits ^ 527 ∣ modulus bits 526 := by
-    simpa only [modulus_eq] using dvd_refl (radix bits ^ 527)
-  let transport := ZMod.castHom hmod (ZMod (radix bits ^ 527))
-  have hp' := congrArg transport hp
-  simp only [map_finiteExpr, map_intCast, map_natCast] at hp'
-  have hc := residual_from_encoded (radix bits) hbase a hbound hp'
-  exact (candidate_agrees a hc 526 le_rfl).symm
+/-! list to series -/
+noncomputable def Lz (l : List ℤ) : PowerSeries ℤ := PowerSeries.mk fun i => l.getD i 0
 
-end A354124
+lemma pe_eq (b : ℤ) : ∀ (l : List ℤ) (N : ℕ), l.length ≤ N →
+    ∑ i ∈ Finset.range N, l.getD i 0 * b ^ i = pe b l := by
+  intro l
+  induction l with
+  | nil => intro N _; simp [pe]
+  | cons a l ih =>
+    intro N hN
+    obtain ⟨N, rfl⟩ : ∃ k, N = k + 1 := ⟨N - 1, by simp at hN; omega⟩
+    rw [Finset.sum_range_succ', pe, ← ih N (by simpa using hN), Finset.mul_sum, add_comm]
+    congr 1
+    · simp
+    · refine Finset.sum_congr rfl fun i _ => ?_
+      rw [List.getD_cons_succ]; ring
 
-namespace A354124
+def wn : List ℤ → ℕ
+  | [] => 0
+  | a :: l => a.natAbs * 8 ^ l.length + wn l
+
+lemma wn_eq : ∀ (l : List ℤ) (N : ℕ), l.length ≤ N →
+    ∑ i ∈ Finset.range N, |((l.getD i 0 : ℤ) : ℚ)| * (1/8) ^ i = (wn l : ℚ) * 8 / 8 ^ l.length := by
+  intro l
+  induction l with
+  | nil => intro N _; simp [wn]
+  | cons a l ih =>
+    intro N hN
+    obtain ⟨N, rfl⟩ : ∃ k, N = k + 1 := ⟨N - 1, by simp at hN; omega⟩
+    have h := ih N (by simpa using hN)
+    rw [Finset.sum_range_succ']
+    have e : ∑ i ∈ Finset.range N, |((((a :: l).getD (i+1) 0 : ℤ)) : ℚ)| * (1/8 : ℚ) ^ (i+1) =
+        (1/8) * ∑ i ∈ Finset.range N, |((l.getD i 0 : ℤ) : ℚ)| * (1/8 : ℚ) ^ i := by
+      rw [Finset.mul_sum]
+      refine Finset.sum_congr rfl fun i _ => ?_
+      rw [List.getD_cons_succ]; ring
+    rw [e, h, wn]
+    have ha : ((a.natAbs : ℕ) : ℚ) = |(a : ℚ)| := by rw [Nat.cast_natAbs, Int.cast_abs]
+    push_cast
+    rw [ha, List.length_cons, pow_succ]
+    simp only [List.getD_cons_zero, pow_zero, mul_one]
+    field_simp
+    ring
+
+theorem E_coeff (M : ℕ) (l : List ℤ) (hl : l.length ≤ M) (hM : 0 < M)
+    (hw : wn l * 8 ≤ 2 * 8 ^ l.length)
+    (hrun : Nat.beq (run (8 ^ M) M (pe (8 ^ M) l % (8 ^ M) ^ M).toNat M 0 0) 1 = true) :
+    ∀ j < M, coeff j (E M (Lz l)) = if j = 0 then 1 else 0 := by
+  have hrun := Nat.eq_of_beq_eq_true hrun
+  obtain ⟨b, hb⟩ : ∃ b : ℕ, b = 8 ^ M := ⟨_, rfl⟩
+  have hbz : (8 : ℤ) ^ M = (b : ℤ) := by rw [hb]; push_cast; rfl
+  rw [hbz, ← hb] at hrun
+  have hbpos : 0 < b := by rw [hb]; positivity
+  set β : ℕ := (pe (b : ℤ) l % (b : ℤ) ^ M).toNat with hβ
+  have hx : (b : ZMod (b ^ M)) ^ M = 0 := by
+    have := ZMod.natCast_self (b ^ M)
+    push_cast at this
+    exact this
+  have hβc : (β : ZMod (b ^ M)) = ((pe (b : ℤ) l : ℤ) : ZMod (b ^ M)) := by
+    have h1 : ((β : ℕ) : ℤ) = pe (b : ℤ) l % ((b ^ M : ℕ) : ℤ) := by
+      rw [hβ, Int.toNat_of_nonneg (Int.emod_nonneg _ (by positivity))]
+      push_cast; rfl
+    have h2 : (((β : ℕ) : ℤ) : ZMod (b ^ M)) = ((pe (b : ℤ) l : ℤ) : ZMod (b ^ M)) := by
+      rw [h1, ZMod.intCast_mod]
+    rw [← h2]; push_cast; rfl
+  let φ := evh M (b : ZMod (b ^ M)) hx
+  have hφX : φ X = (b : ZMod (b ^ M)) := evh_X M _ hx
+  have hφL : φ (Lz l) = (β : ZMod (b ^ M)) := by
+    have h1 : φ (Lz l) = ev M (b : ZMod (b ^ M)) (Lz l) := rfl
+    rw [h1, ev_eq, hβc, ← pe_eq (b : ℤ) l M hl]
+    push_cast
+    refine Finset.sum_congr rfl fun i _ => ?_
+    simp [Lz]
+  have hυ : ∀ k < M, (1 + (b : ZMod (b ^ M)) ^ (k+1) * (β : ZMod (b ^ M))) * φ (uz (Lz l) k) = 1 := by
+    intro k _
+    have := congrArg φ (uz_mul (Lz l) k)
+    simpa only [map_mul, map_add, map_one, map_pow, hφX, hφL] using this
+  have hr := run_spec b M β (fun k => φ (uz (Lz l) k)) hυ M 0 0 (by omega) hrun
+  have hE : φ (E M (Lz l)) = 1 := by
+    rw [← hr, E, map_sum]
+    simp only [Nat.cast_zero, zero_add, map_mul, map_add, map_one, map_pow, hφX, hφL]
+  have hnm : nm M (Lz l) ≤ 2 := by
+    have h1 := wn_eq l M hl
+    have h2 : nm M (Lz l) = (wn l : ℚ) * 8 / 8 ^ l.length := by
+      rw [← h1]; simp only [nm, Lz, coeff_mk]
+    rw [h2, div_le_iff₀ (by positivity)]
+    exact_mod_cast hw
+  have hEn := E_nm M M (Lz l) hnm
+  let e : ℕ → ℤ := fun j => coeff j (E M (Lz l)) - if j = 0 then 1 else 0
+  have hlt : ∀ i < M, |e i| < (b : ℤ) := by
+    intro i hi
+    have h1 := coeff_le M i hi _ _ hEn
+    have h2 : |(coeff i (E M (Lz l)) : ℤ)| ≤ 2 * 8 ^ i := by exact_mod_cast h1
+    have h3 : |e i| ≤ |(coeff i (E M (Lz l)) : ℤ)| + 1 := by
+      refine (abs_sub _ _).trans ?_
+      split_ifs <;> simp
+    have h4 : (8 : ℤ) ^ (i+1) ≤ 8 ^ M := pow_le_pow_right₀ (by norm_num) (by omega)
+    have h5 : (1 : ℤ) ≤ 8 ^ i := one_le_pow₀ (by norm_num)
+    rw [pow_succ, hbz] at h4
+    linarith
+  have hdvd : (b : ℤ) ^ M ∣ ∑ i ∈ Finset.range M, e i * (b : ℤ) ^ i := by
+    have h1 : ((∑ i ∈ Finset.range M, e i * (b : ℤ) ^ i : ℤ) : ZMod (b ^ M)) = 0 := by
+      have h2 : φ (E M (Lz l)) = ev M (b : ZMod (b ^ M)) (E M (Lz l)) := rfl
+      rw [h2, ev_eq] at hE
+      have h3 : φ 1 = ev M (b : ZMod (b ^ M)) 1 := rfl
+      rw [map_one, ev_eq] at h3
+      rw [h3] at hE
+      push_cast
+      rw [← sub_eq_zero, ← Finset.sum_sub_distrib] at hE
+      rw [← hE]
+      refine Finset.sum_congr rfl fun i _ => ?_
+      simp only [e, coeff_one]
+      push_cast
+      ring
+    have := (ZMod.intCast_zmod_eq_zero_iff_dvd _ _).mp h1
+    push_cast at this
+    exact this
+  intro j hj
+  have := digits (b : ℤ) (by positivity) M e hlt hdvd j hj
+  simpa [e, sub_eq_zero] using this
+
+lemma map_E (M : ℕ) (A : PowerSeries ℤ) :
+    PowerSeries.map (Int.castRingHom ℚ) (E M A) = G M (PowerSeries.map (Int.castRingHom ℚ) A) := by
+  unfold E G
+  rw [map_sum]
+  refine Finset.sum_congr rfl fun n _ => ?_
+  have hu : PowerSeries.map (Int.castRingHom ℚ) (uz A n) = u (PowerSeries.map (Int.castRingHom ℚ) A) n := by
+    unfold u
+    rw [PowerSeries.eq_inv_iff_mul_eq_one (by simp)]
+    have := congrArg (PowerSeries.map (Int.castRingHom ℚ)) (uz_mul A n)
+    simp only [map_mul, map_add, map_one, map_pow, PowerSeries.map_X] at this
+    rw [mul_comm]; exact this
+  unfold tm
+  simp only [map_mul, map_add, map_one, map_pow, PowerSeries.map_X, hu]
+
+theorem final (M : ℕ) (l : List ℤ) (hl : l.length ≤ M + 1)
+    (hw : wn l * 8 ≤ 2 * 8 ^ l.length)
+    (hrun : Nat.beq (run (8 ^ (M+1)) (M+1) (pe (8 ^ (M+1)) l % (8 ^ (M+1)) ^ (M+1)).toNat (M+1) 0 0) 1 = true) :
+    ∃ A, OMA.S_oeis_a354124.IsGF A ∧ ∀ i < M, coeff i A = ((l.getD i 0 : ℤ) : ℚ) := by
+  have h := E_coeff (M+1) l hl (by omega) hw hrun
+  obtain ⟨A, hA, hc⟩ := exists_sol (PowerSeries.map (Int.castRingHom ℚ) (Lz l)) M (by
+    intro m hm
+    rw [← G_coeff _ m (M+1) (by omega), ← map_E, coeff_map, h m (by omega)]
+    unfold dl
+    split_ifs <;> simp)
+  refine ⟨A, hA, fun i hi => ?_⟩
+  rw [hc i hi, coeff_map, Lz, coeff_mk]
+  rfl
+end OMA354
+
+namespace OMA354
+/-- The finite predictor is used only to reconstruct certificate data. The
+fixed-point and size checks below verify the decoded list. -/
+private def predictionDot : List ℤ → List ℤ → ℤ
+  | w :: ws, a :: as => w*a + predictionDot ws as
+  | _, _ => 0
+
+private def forceMagnitude {α : Type} (value : ℕ) (f : ℕ → α) : α :=
+  match value with
+  | 0 => f 0
+  | n+1 => f (n+1)
+
+private def forceCoefficient {α : Type} (value : ℤ) (f : ℤ → α) : α :=
+  match value with
+  | .ofNat n => forceMagnitude n (fun k => f (.ofNat k))
+  | .negSucc n => forceMagnitude n (fun k => f (.negSucc k))
+
+private def restoreCoefficients (weights : List ℤ) (scale : ℤ) :
+    List ℤ → List ℤ → List ℤ
+  | [], reverseKnown => reverseKnown.reverse
+  | correction :: rest, reverseKnown =>
+    let predicted := predictionDot weights reverseKnown / scale
+    forceCoefficient (correction + predicted) fun next =>
+      restoreCoefficients weights scale rest (next :: reverseKnown)
+
+private def predictorScale : ℤ := 10000000000000000000000000000000000000000000000000000000
+private def predictorWeights : List ℤ := [599858136179735073405317485500000000000000000000000000000, -17410736381042389908672568770000000000000000000000000000000, 325307413740298723914447704700000000000000000000000000000000, -4391617359973742954160712424000000000000000000000000000000000, 45578463369609577982745580580000000000000000000000000000000000, -377801778685508006577391605100000000000000000000000000000000000, 2565092062531707329924034043000000000000000000000000000000000000, -14515643013437321720003619440000000000000000000000000000000000000, 69303634148347041525180532910000000000000000000000000000000000000, -281530344423599940700963703200000000000000000000000000000000000000, 978478532706375197484522758100000000000000000000000000000000000000, -2918790793472183332377434142000000000000000000000000000000000000000, 7480385230560963783415790981000000000000000000000000000000000000000, -16453890963160009241520862920000000000000000000000000000000000000000, 30964660537747494414062229750000000000000000000000000000000000000000, -49580144654423890169408558840000000000000000000000000000000000000000, 66977371649131715998693657370000000000000000000000000000000000000000, -75410777307185362517246268590000000000000000000000000000000000000000, 69544419811730949457168046210000000000000000000000000000000000000000, -51220942822043996635416255280000000000000000000000000000000000000000, 29001686399197183017974048680000000000000000000000000000000000000000, -11864160487277122833825203130000000000000000000000000000000000000000, 3124224037938538688540471141000000000000000000000000000000000000000, -398060921943737709579787013800000000000000000000000000000000000000]
 
 set_option maxHeartbeats 2500000 in
 set_option maxRecDepth 12000 in
-/-- The candidate integer coefficients from degree zero through degree 526. The packed
-residual and the coefficient bound certify the entire prefix. -/
-private def prefix526 : List ℤ := [
+/-- Each entry is the exact difference between a coefficient and the floor
+of its weighted prediction from the preceding coefficients. -/
+private def corrections : List ℤ := [
   1,
-  3,
-  7,
-  17,
-  37,
-  77,
-  143,
-  218,
-  205,
-  -260,
-  -2120,
-  -7359,
-  -18850,
-  -36275,
-  -38243,
-  75763,
-  636582,
-  2518615,
-  7562260,
-  18326392,
-  33734309,
-  29439139,
-  -106574279,
-  -745021520,
-  -2876904500,
-  -8612026926,
-  -20904359944,
-  -38363726381,
-  -31422406713,
-  137039078742,
-  925573761117,
-  3573198894533,
-  10746094635272,
-  26219603491803,
-  48232404652427,
-  38459468560216,
-  -182550463766760,
-  -1220188657021242,
-  -4724031904261645,
-  -14273917476827582,
-  -34991281076074084,
-  -64568517278609996,
-  -50838277172551568,
-  252535751678523480,
-  1682426251069154365,
-  6534367893198865982,
-  19824580229772301229,
-  48797439893433208872,
-  90352178208893594178,
-  70912199139504580925,
-  -359613788725185940979,
-  -2397591506510825552918,
-  -9342839786919980388369,
-  -28448985095435170118510,
-  -70285514912700659469592,
-  -130614212454700282882657,
-  -102862782006654165342482,
-  523698323511378770275003,
-  3503387766466582717452038,
-  13698205936346761838984481,
-  41852111584405076226655415,
-  103754840543380622165240718,
-  193546162155520753632627101,
-  153630655571099519199088321,
-  -776423755136131176297113365,
-  -5220800041862696035393410613,
-  -20483423104083997817376828562,
-  -62781822009894210843780095305,
-  -156147133330293903040573617705,
-  -292417969363845608838200060259,
-  -234653221053853894311690479085,
-  1168039293622068798514998128133,
-  7904316146416560005809249842392,
-  31119191683078701517287942027305,
-  95668922364801967381935347712684,
-  238680679989966753233291037941964,
-  448751851409842366447944704490880,
-  364785258646931358261478308467390,
-  -1778573090011348496441555408755143,
-  -12124100986114208538712610717999663,
-  -47897914068753048695122006290247659,
-  -147679146700434989767113568389916689,
-  -369541229487899319546312681274090662,
-  -697565208486054229299206754006582312,
-  -575195133368987838920436473284836096,
-  2735906844878400729366230768230618484,
-  18800453237508284975377877148802947779,
-  74531812909448075763798022525346069267,
-  230443380446947543003001833324977307205,
-  578317475892749075572411474544207950887,
-  1096043175460500529285985848285137594247,
-  917586819205904813319682089657390265836,
-  -4245063374454780797994238486500026754214,
-  -29424153504869235671299463086504259237824,
-  -117054163639211464039025933154247425873995,
-  -362908950227440616104591182164929651822127,
-  -913327291967512813952178008698115839070496,
-  -1737915048193603243673304280955189512301924,
-  -1478033467880588869019901208112482913431125,
-  6635753188083266858687895476931638216222101,
-  46418379791490415472511448303431400774558094,
-  185304546944255085442069175844339555272086369,
-  576049375450636409128668356911486405222981239,
-  1453747399198429831961739785770555003782397514,
-  2777342733543317324238826289700485083762149251,
-  2400302250157975988228484479457100639447786517,
-  -10439715143888920444363688641404239564537111994,
-  -73734511744835258936626023033797230871782455603,
-  -295382314958715313150897344493996569486260275368,
-  -920662247638201603525932329689520939841805415912,
-  -2329743240440300109856909005817536353889360524764,
-  -4468708324731341411430435215467145683623695358933,
-  -3925266600726224301188388904032851835320327850147,
-  16516752074843567952679740293707685033142910639880,
-  117835138131139736217094558389827827080876474343770,
-  473708526970854059618068736420873881769377888109750,
-  1480309145194095412057457862682874495108197411168799,
-  3755950811389576254925776076832961692139249836528396,
-  7233031189533356385847368301386917999650048996179207,
-  6457636513316328192576289299216918658694724661685809,
-  -26260467939083578525238967497393240175683456038180582,
-  -189319275113498442810876482779565177183118456460397194,
-  -763765077971380465215017319124090480755052751247460628,
-  -2392833867642319446215319363197589160728206482273086887,
-  -6087284688427480145261288392058063229490747019277483344,
-  -11769071284342793866168958685259792115916232025492809288,
-  -10679155317694036912415091625166108633542258446033884043,
-  41934628752805429241756035259418088940718635230814690373,
-  305614601053710020558428209502451647755658007653188562567,
-  1237297757477842828109906714455827327907664664267860042229,
-  3886217156691177932330497098725676629209522725312283087209,
-  9912144759935399027745036726806738517577018139555552632810,
-  19239551583432450941227633449901600313132336187920863949386,
-  17740955282741077586611917125306019060055113344344633845045,
-  -67223861833532772614000028208832342754270746402977805055030,
-  -495445404660092878147805550617765799013970406367380119192233,
-  -2012974851058260509975076983274622516550219592243036169616916,
-  -6338431343602031034307791722209829934355995464794340038004477,
-  -16208374396342695148304004739237224781498225412413553855131313,
-  -31583867659823013595340797827542853207087387449913424551030091,
-  -29590958689092518232453272590023541729150598081683949146671468,
-  108136442912952200140309375750498156414445999309173193279334595,
-  806260184100480714448972643508892534943861964694482434328809939,
-  3287517364255463061949056600528127404694005168622050860843061341,
-  10377535320130569022998777435397337427768407857286327188293720539,
-  26604675243712980181794874283733613196615413179956364419380129437,
-  52044110991333324493234996441224861734279153302133063692921540890,
-  49531974171344853611021640097216031363644455019793782196032273027,
-  -174486019064808688377882613291357758677091456543855099998159147654,
-  -1316599340818170733409486670962987280774322628637026708253003950997,
-  -5387722674164371325903237016222932320927905188507418787384677483778,
-  -17049340242715769018975391066885697220141150731456751413191446991382,
-  -43819509707845127816503899906658345256147477156137873903395576380585,
-  -86051362535376444508206868835201897183199247427304417775749414884958,
-  -83174374151366716374583456543446760637740506423638225930367411498197,
-  282326115599180553770582046113012650038762972557210597226859711686754,
-  2156719855779817001483575906958574589530132854455997282545266745939290,
-  8857539444981843464967754796924288896503544674128565459755116529633102,
-  28098698071055461021856942734117494112089789050937226725209190076919933,
-  72399141017493903077311306754788446876921035621225549054537217614681246,
-  142721297454348715554024389043489003471601778598349254009010858397341160,
-  140064446140268180790850514324072542587667100975515595136654389898028030,
-  -457953926993354327999435598840691322750076782613417222262048748194193167,
-  -3543038613598282162499706074886841957122856088115801526976850832189494025,
-  -14604023082767611053603411412532701135138782684643114088424112942754930645,
-  -46442105226328068246571399856158564264655810380417209584135646516207210427,
-  -119960507640572283154663092917507800117037099100716041120581046936478989139,
-  -237381641988218174210049344384002644019846943572855887053010604512904685116,
-  -236471010985575839264712624485484309477541137576354922156821487025013158447,
-  744500603497211543870892020280983644328850900068067883952217285567785273201,
-  5835730312167085400311686413341153169616650014879385089249258061767488064594,
-  24142324942457063320166126987300783159187815134804982522358999810794495389383,
-  76962842796259294721038339392122867869749035990550208480992985027792886943438,
-  199287141365447620758477629973383553431010388434841738320778608143534657080546,
-  395849205036110901407260460142238641256362132352426189806397896267206429723102,
-  400159604687078518134707212318296448236311092310118348181839518239558568120966,
-  -1212787198608457876610638654744433093509225679218866832700985009357672695968814,
-  -9635167862945798078215085677668381802327517619722845719841503849476508860994041,
-  -40007448295213435492984795637926890062041085665483804474242914950890621201227741,
-  -127850526624489835051658298325357343712992644004362866416779788281488178648392418,
-  -331868228858945095956814855475070431607951269153146652047570513067369517992373252,
-  -661676902965159547063956064735895224528641579196071181003434829579015605589128315,
-  -678580528909794362359362943914556827005597617354177340956441752771621924595416743,
-  1979219237794855397069583621896827795167717867553449286135290120404886305185208642,
-  15943593038720466579275138678119067831777255502629649521498823428208916195920561867,
-  66447145169773486081035192790302956612931821243009787356123895273717617281589919266,
-  212860606870043810048843596539156337354631587104529191075978147978696443997578913401,
-  553881875291797542147725738232212307557567387538234111327469180937809928999060828419,
-  1108448091100963676198568817459774774745412302316362316212742361841017890088960993541,
-  1152925857179775252651396530572666776357226431138663722719576246195681004456138952249,
-  -3235300553580027966519375208542239128079719300477256606767435189139620653403274330721,
-  -26436444531537785459098593696253024926455072045155058639253121339345307759544080052768,
-  -110589275805862998435097505294230380804368602280395458880727595709335908951199854758324,
-  -355130077386278357220535516841160640417462764821405231246691036362245724890328303587099,
-  -926322459633098749434462495810314216398460871590097835033913429635312194737033446203172,
-  -1860657478569419449295431367531686516923238523580247831818446718611477470831099939518601,
-  -1962284546281523275482338897034501941189934060642481828457779553022171383500551867438102,
-  5296334840238022817771312781438588816963748534921120976527059347543624517623987298348457,
-  43918209094466297814975771470535779386593284919545125313149676653588844707720692548375133,
-  184410699334951712544217703259276279408628299451959464238558938088493730960060726449652472,
-  593628396845216168389129403704146984569883029957770051260438639451012864968650119711394390,
-  1552161356270399500258492540900690739543402271058001006654568956226954706290000672750432507,
-  3129214301521700352206059575232851357551942249386793282956738491659759888029865118408995691,
-  3345186067767863167771601538234926900163410152805579353833541515974274509834070219598981334,
-  -8681821831797499857501339121898406860762219187113141481425233983232793636261803808908936549,
-  -73089061554884458663877741249134943812682779389456224746005689692425193592574700896654229577,
-  -308061534313963510391478776405252394702538728799898939239349217551253244382093443563875013630,
-  -994075087340043544346857818216221420335842052482143990300103935518969457123430853900748919828,
-  -2605456264069311929728679883050572009614701048004393765498695794131743991326026234799675598347,
-  -5271869646663907863900840456408400879462473163755495357082490413197415677784917608017238655574,
-  -5711108695304641854875071929069628649978135659732784863881526484006280543986738744136836250368,
-  14248217082618120093053617168983659012548669243675937861259161338279076070270890697727724037170,
-  121835421137886314501407744654378378824235574934786866095931455134449237497365447274838081518681,
-  515483422389225575472686711182066260331991113139132594020313929377491213027768394276497057868996,
-  1667435345534426737390712743267472378408076588872268138911682455843187984398994599237330228346819,
-  4380778091720742605226440245505518452127861765659216815672010287513381423336723128468105131562644,
-  8896166200341867159843712955359536709285940239556786437036486453656245786837060282731017524675787,
-  9763660553188937122621283839985467394705613545165549541766557868496292619688066013567094389680829,
-  -23408212261479238465140617279024738828330746774837390210454592700291834718368608127042111160575500,
-  -203404444211178776243449945525971505606025354076198314887672804443947350875113405232653229342012019,
-  -863913858069388180295719661846844925700335975841522243553668428470980460279928629834590557184247559,
-  -2801283590909752006978540772281350932924799266834528721869914775461225084825843844141103426481988507,
-  -7377216413134026595768324779735824462261990589641462330189971619810859318407355338698870490316438461,
-  -15034996703446670130332853045119043856939266036970290181788521594604423658370881596129416206637376498,
-  -16712927400263965377807061431692802680700404968214401645724596408399077024130544812643582978181669792,
-  38492976531591926451079333446510812340842152651042430393325413031609152642830390535984905235992166304,
-  340071053368717514032890333453285847030651959256463431752057264828972554118156165080937961641876072388,
-  1449979051613587403829081527333455772097468488427850664364333345372961023026896420950991862531451179286,
-  4713035960143471202962183865768431819731974381519408365078115957026428553180014110263968198630040071463,
-  12441283719561474576417834421359759558940376840940056519557821517984132880576572913430307062237722252581,
-  25446246129109545948278913679900030901815262008935560314590655155186843646670235042960605474862453093384,
-  28641783723927975650407197977094397096865445229116256460003391543723067513426290502134775245314508934238,
-  -63350602668156269119529094690186056859660780931086152589683359882081564850480657550419493439332808394140,
-  -569327034448986623689507911068263823853633576651074057403025642555705774806865114303728754517960283585032,
-  -2436966053751902415330044518767909199574424538455439205849934575657649255531799091534298644350828110977478,
-  -7940378749330957529122740944130557639762482895345921872486241890490507409628625620620324943380283995329167,
-  -21010224179230638832955254670356893669430903209618576940499523806738656752775477201299820721578579232945577,
-  -43124650756576518348732746792971585337057810315683732374536249396325255339176612556071870948513717544749414,
-  -49138209120248013614159434978997255646890387927078844699700631854061989628362795757865963908620028870764517,
-  104334758534010709963608291700691404867722515849403045451612848965515150178857663206349791389152896851185541,
-  954334954820079441523284096677771714182171874612317192662442745524352998868905039974661579285728287333116410,
-  4101078012000475701572081589244337683335175786603412809259830380995073698176694632661556662700364931950451001,
-  13395010426474209621377775314146361248561764831981627641344776115470355246115586071233189128957427166217199409,
-  35526612381862510484978691736300022930016659058334180147272432422666013476203318780904050913406806177367561800,
-  73176876388144013998571656692992460753390128363800432368983857739253082343811959878372318971319417224770189111,
-  84387446482681364772942283213453326656906198630592342751245854321466828743139482574137901760287723299339505423,
-  -171937793025028493985785874006115004983747182353609770480701212257613396361332865353128488020243457420785389225,
-  -1601598840688042551821922595289823099389186637582525819035034194016403023659457628022185902362862005698762788252,
-  -6909947494684768647771049862684429737178755017903866854583563534416215328835535128700663192851269855143398648947,
-  -22624232828018694772376846278283488398999784268037324212476188914032576424571667173933612854032961971980279329362,
-  -60145386324375497323840361211938011533898215938349083195073648277827138202679485605304934593969172105687310050422,
-  -124318705848165373359708400262562501799810105276515598895539027411562259633029860776029710746892329358422286502988,
-  -145059511949548361724667188769191258369502094861564256033253092318464224132148257492912878186002560159659297342318,
-  283487849036508854566511657626393032245566834028725978846648149249687005398188463643205799424080783435857949763287,
-  2690854732221741387771771944135616771858307136972134941736134216713273126856173760854928898120834649944962587075601,
-  11656004141802862025572557071922073152165446029603819643029699869904778139635379483425071008599504009121183570348413,
-  38256383265617380622961814179389555927919115437629026359111954925582474261360335231024923304654760034137234141395755,
-  101940487209545717379400499466723642835914084449410914224273772267885265982099571396869094972304498828413096793971954,
-  211438479428615443165134664923157070134581682184029445413854824476900725446047668219354046678282915335585155604311882,
-  249573061366480313768847377754435232858063849858697811942062923735100856372557675550586129379904430229403341846638630,
-  -467601904697180543086497006087469185713641982659916732158212512715847125623669190354639901422025528525402154859818483,
-  -4525665587526724140728388239038953299233583603967201953671474807220872806814565581870326371150702691785163123095855151,
-  -19683183341807065198568032418979937207067719800153714918238264532642558601863756913053050219651814127827805547289621898,
-  -64759854933960808459051878067966574493873855101861724707027375509704984472595584186133932157894934227581766185984247485,
-  -172965620535938862843420068706654286883899088269117932295309519546010756655331400128064095226465201165509337116403821771,
-  -359989210895136581323011072892942215750099047796174696427342116923590224869603847737818122530850662528752751269371604723,
-  -429742194157048465534317203413281640237963507994404633243411867215934809942551502880759910103123172142282585108545908200,
-  771535046430372530008998666817600300127040275169412896791609155079014095712031559408399706577986106074118037358009636604,
-  7619116729384654302351018855454107052627622520762000666175812592653523890692554846853515170232287237753469333214397151217,
-  33272566861171392399655776266841696422515843401641931912453886302821389317395812654253427834210731960852658467029918758146,
-  109737368743620660096660645791843245917973013967390703655049696601707986431639687671571130915841552903904916154774023073536,
-  293776150168401951484164492726123270496481490599459304843368240367783157542279385192404064557310686377689519472133297743551,
-  613518927374777440616159319433370024805152508316678354543043102889961523614173122807694521094930504538262042375980115659050,
-  740550824202977634881030830060309533067333593907120477368283819989366825192034204898581532977171535394740745978561012445621,
-  -1273303664324011406930858814859975153918238241053521047531672007757724071206239410122653473351349760864679187602248194682055,
-  -12839051698082723422347377068775020715102445156833847684909500014891604730709500824325305381763084570658298165437788950184865,
-  -56298802708210477934125959809440890096046827320479888335930236906462245038196897559266420562506243601227447577553197629224068,
-  -186134410357098730748267753355530546856428272806361600984478238067437724140604300313752395210332000720127348921664786171535456,
-  -499452072284659427319881453398651252977115069700755007742349790704238783627477513079564456390360134207382772750989943528621872,
-  -1046589792538544064483695616412653603786382462242791047808714278225134436748393555968883387630895844358058284565312087217877076,
-  -1277079683181979199978613486684924719155634174010528535989178013186652611851030771861347163333713791381295347478474788331087280,
-  2101671504617936959916092492258826331306337093758426282240301384649328939166538387199868868466935942848042563681063672970872837,
-  21654359948263563434354689791689903721737950825084418182020860555248082784814623683608897878765802999355416813382175689563102127,
-  95348133853583111957629131578820162568805852842259690350221297340333271385945889958777763441863670226137144988973218987511891261,
-  316009914003830690122536529662507477029203955887813671512670427544110592256574001271781468981618177813204817807133378177010430515,
-  849904721046762574268868050172159797584591484645587318798301416441726363100722029824240411746169455048198041670271241772879399865,
-  1786955852392591017950865865816063456684655814884913764898308255705960781279901841417789539174140164285827377908354129454209915462,
-  2203833248602197450320909834643667170959676192224197061236287138167314562302810068867164671743288148221030781500425048666448128116,
-  -3469074450515091834504415510550574144294332600714113418039068993821309391310510966709973830627541104681512162665009580420030177270,
-  -36552857933277827066594069357831397690114325955476755853935220180776468525542061183646027101551238506909997337992338444332170493281,
-  -161623794111537754826359484689245035341633005118913390138453898105230280812719496795960261102809428967363974672096367533389259914063,
-  -536978245309770118226569891843165276370193801980680302956463141005517495810797860387575013624951219029172095134206118996658050426479,
-  -1447524617692618934729295045355595665947810126779912150581269316606467599862795061692888304347052908434702858045354098856579946726217,
-  -3053657034428124231343621701227025614546087090475545208094792554229637866567322920878427623843046758383091054642362453283219000122255,
-  -3805571956373176278335959786395478227391275711115025767190922564580070157869032208272103108415988272904606952127420549085631145514040,
-  5725814295332708899345912381095584217263475509501945272471731950137818326392484597693294154384402556261085713294368541983548130231028,
-  61750691701409195493982847683799451077231392254254561102702322950164569717241545688205029718740485374741918694199589213655206422527362,
-  274195143716213728477228751280253584832769346086343904563144482558257691794344341978122641631653454245554923114337375652116056625886572,
-  913221367785576633935624243659942090705820124056220059456656300602185845453423220984220278402273843449359792813910932122126356677918696,
-  2467416901356768692617019161737637440932091541579094716652105864478110459798607223876242448902065034900406623388185559465376400035970422,
-  5222488806383229975183597277389233606349474234059755847722021217163232365563122193153210272642423149788347524344507124419150042788266268,
-  6575455380592950954156913474587725927367828962361463369326821651026812275098303941282506118015672640044389697719212830430401646697179176,
-  -9449172821665896143615067928594405636989479221058053095669564523810639994285433018543603604548759962435390505675900384639732425358202744,
-  -104397240818285266435621568900578217312135472754726118383355119710158277495718127442977671026631669835653966109967455791884630788872257262,
-  -465541254330674457661626280946610123773219392767987612932457096954576555803466219933157296135712984509448271887386923164420155364234283385,
-  -1554324020801532086266596872833916317963703691538820343036786313814206646390393859996212253830223295442984957302584853861752732256019353191,
-  -4209231549260728622843000813342744133909153405553090571338788466037019152188516531220488392602643218610779844039526447492600495723171525901,
-  -8938581350069169156991206418234106054700842972094620200881473135887345002231665918456106719417462527814203746966902232727555120579044026198,
-  -11367942250823216755577101736435161573328443534469585038116619298400654411334090349749736358205379611846676909785152329120175173865755490708,
-  15589780323067521835255663414345805673740336988354868308677234539939658530356545331269661017631194374355729853939401787463831896188692240802,
-  176622607925192259011665086580563054136498287108577486062282680921223172781654169119198980593643440180743100242601507797562008928723662291152,
-  791014246297537669494598914981479441971441438292734499555244775889536415572864292593129610888068916800248713133527663573329101246046199505860,
-  2647506738266918385685646555740027028358308779788041181796797835864949493169117237215472681132241257169573354878762997520254913331116675120215,
-  7186059545495778745248272783611511112702871129128605785573798035608661121404964381622442645007389196612967702919866689652760531875701882888629,
-  15310086877889884751675477294960363956750765184420646710047264484884275335809173105829521754626224143193653481322910059241726387788342917397517,
-  19664121358681877915680429945161974165166567455361919521661346636921618297957261404875809958199906733052641485635331813893788919195756929217658,
-  -25711709157083379555202926077361973662157455391391058489676981784432619822521388055796530564765926332474136769727250260759375409771799152858363,
-  -299018515528590769511123945604185595395073505454246701190560169598239353661981751343774439454574125502571348463906385506023393284223554944817547,
-  -1345002200982077417149338075350863295516064668693016923639507490701959809912350111299591022424012536889332398695535199393004516698223749222012003,
-  -4512815489511786249931699327148130092022994108776162145165635012859612829135798250740569891498666388330725888566020114977320092217045846053323603,
-  -12276981128921719645602952310366323957798473234144743102553541307360456800079844712669117899592079891918574437202182713516201248732664338824071811,
-  -26241575825341730273233796784857925120629866894913335213602216487792714890598868955409335268604520981505985201816723747057543496056077809942628349,
-  -34032309998845403490829906898725938160918614398069157033057978724029059026390407559360611809269707363375188314021456630128556461185192335513699128,
-  42385718929410042875464534384886759625453245601461173735858053307884634848949553152710010873550679461247804036599171956902316128257292799915099288,
-  506558715783125226927601447078332272706302673673557873368263903405774953426549720745881247339315502185684079252725224613923930396933464474239624235,
-  2288548167065776454012700365792174718805438985780879867519072026899705114109279568344155130655197666988119168150482362398101425264655440995539765234,
-  7697665034148541210458937419289545271578354813657483077973387507474089067566698191952056048011416182443337499357064652733120759438863502027588729924,
-  20988972823180349296311209161861308285828232425362461264936056519240863220146370289520025724487282899640238405812552269074774004700892972056260038807,
-  45008190428333062025924331714483585414988377601908158664438153232034028864534753434111232444009557511474076577357928903121460687186895829615576493223,
-  58927896812395557785400916282407177861694112449247617207260915029251467679953539385904966145296245410759494144134052512563663132662292965898432478714,
-  -69832247631941774223484386085496407444240071455540705751881540931587506378835098478884817223185907578090460503889501844836006223815601639796472310413,
-  -858672828914766542122249370639997598405068221773799397768396412412773137689899613224679006798917572373112059118971658268085721668299553845932141890037,
-  -3896567497344613436674774125685404556534918296209871582622843001468471007380185512479403256909381931359039035037508153024724051023103313072200869683276,
-  -13138875573129286158538926110324680446264832518137158832516739419284118898663044869692401585361706877453054695674108807332290466750336112152777998043746,
-  -35906785526848273710417864018927532858318895027469025933749274547526423073369439055389696536102581046361490450415488895729008821894043482450628206454223,
-  -77244870897069753115740255355999329772234200113367047769939389920312028963310290628731278409895835411994300956976568378962129092964343944322527307811371,
-  -102082744358027607773371553292098929608012057013419868611972230653114612891023710408392775207924482296330261965313126686668517528723019921124846709020186,
-  114970716142894443486714111281915552497284165358181456524471386847068321266034254130758903250447176706255205063833139080859043026046034331497385304018153,
-  1456394308778445458423669429694301673720296311150511779071913343533582414409017219584448940376120506437681447389145459661942786386591479145592172647627455,
-  6638607088121060715246909784121087539574492971922062248874852155054349646210644085369853786921193590286634872315853044070804707048457521626397611313063273,
-  22440513972358199721984860213689455899280741047078220726586984539529675177021381729791750333888976601557038234103478783995595574336285772544668592913746909,
-  61466057019030954131203813056084450230471389337717966746166312429028843832036054318829569462435784875414795744444381327122502353193253651078594545037729639,
-  132651478434369953033269483840354279426596541964264077186064265857993381885481842370710544491317080670834651984535753754529566752577960888134483863970381478,
-  176919464435730885847755422614691098516363713826150654634972092264599106007642664364981078799695093763798626985652410404056568771210999746747207757999235820,
-  -189128104662850225446090791504731059778970526146238926886956290108968953973290946778479892240386349771277529638550526347181993558592387755700778667582002215,
-  -2471561381833012677462247829326211069370991278342548394774361166384555631653594817210711783517418754954051150901125314881105711194367607942389621024880707356,
-  -11317034200878091493944861681552394846059358173109864230555695049868945074989250597022276544491993983566174727795923276107479603756002896504617000117539211109,
-  -38350515704234987914666404138483029599235539106153018912611943833836265247664971481037894650554964184422047617168331645360827343715217292789595237647141324616,
-  -105282491106369440686646854782280197557197790277092350268951309904298194125754470684484395220082614979456503672049735361692080568735319920665405848873800733157,
-  -227933160779570052492172371552255257938352949085646204383958439532717125228954879891627159279719635225437567139656783060519908512924942735988950385821395309069,
-  -306747801131185071596998446077327246837785724444651889222625468842582609173626693908946808330858434192672064849683396021388109561701654415298169740038685851006,
-  310813975492452798172350918150757806345523680112742711984661630391397813466912957667089401726704293327182707528111615022526440920328235177247932083239919781087,
-  4196560983536597263177604701877707816395873978235806805332537698423626038527327988613924978103286631112620853874239997652424021951642105789637829255843708377126,
-  19303593893124421703598522537714817081244241909485757745353064518973343720871181089548880520842763639223101232546534139196578849485328894585201723636344699950856,
-  65578656800072624906152843977544500615421921564587306177820672228124657101326703092950437720003701037036635988029082935696248896893221478466343937004870279023877,
-  180438037831556849242794021522249290880460227265276666372510033059920468557039410237609266449165961772317856825727809970807451669406561712113616546625695792377052,
-  391872894492615193432197724281516887045519115027680644851702836159147495855751836123405453995147378775412268978123587957871721855530911853065202655699627168237237,
-  532060680256657699323064037953513855807444825589584784265929521895529775672748177679974192431791319096642685638009471276463259435566434326556293322834039548044167,
-  -510214523876231508781728764325555651032114043230064618941276841621662708812139690069564878576536644277158308856143406233806453710629653092439928362590473335862677,
-  -7129097443250432459185573495949036862206707499214338422313511175234777012541876877342029583945593892621969821960872220618084896274619634037248796256991304350462623,
-  -32944522433112831384530330700271678314881894637210948467498491537761857485607929384158873917670413462826416499210109284583293005758110294173041556450266064908879486,
-  -112200929430805437130542750746183858316239086229442309299052449764600556711058789307506008276671095251703112949187628751585085583387283056841356549733516377776842450,
-  -309414736390508460840955561917711615012874540331363537837728025714621444909778971882586423967125500962933942660905719670718190436605031173764566001412876157823068763,
-  -674085803803654312874446806000746782553886917217657877135236215487233498915150077342032286790230517421865354417234042447450381362224393121227711726829856648005816942,
-  -923222984747911360088776821053943882822743275752520012812576519350402399992114945021446094741534939640761015729608518910428296901504703534074859155583759598686339773,
-  836446283622471606592667348757430905829141846223717755826662253999314841957271973253379831885022862329347521346147049803607252887113223585844320469091907700022060148,
-  12116695146151224668011469537301175455428838585077467294498978818264591605776891936496011583029659937828108673062787924209888512561109095707899111609784784155038219183,
-  56254590776809557876577722224568919512741619734086994725611182132576464469449623915899330891014902090514724416910534615347757458288506121546233736452909325717096065260,
-  192071681075032824294046007478491519740781412914896586560274178774945776577802165112728893211441575389809537894560525374967122702812525803929670251464696152113081740368,
-  530866403826632943783351586470069770772434237341272373106094222744453284341307409840801993492891666654432921444936763199468509680009493714739505520233709359516043124513,
-  1160133364737651067345820874628471912599828155326560739711114498927458612084237740773160891667909031844069544391186874480360713285527517703952056438121769797252483350010,
-  1602544800668698908076193370712885894102024316070180747071030260225713683076858186814892734660221363554254395164796873218076207708153092579018442815718624641515900853908,
-  -1369219037455449513397731256326826609631163373608204805691076032440605609243031761925462459732039066736973127953096453704990751070762298580371235198432334856703689885044,
-  -20603106516338481420045379266724483349260078617685710151084234845662701832662550311881019340327596860772601414992974987352101305965394980691853534933115921154719733388345,
-  -96106594362998677282570898060520885278713789185606443190474645708105662034830498373869392132719186255409350103910794846083008987186568542211958851019643791685937382313318,
-  -328968282440143406040971829576312356145990278639755848269570872760364480113939807085269811955937048218342653287846345914564031780366297551655115488702781899228416174351678,
-  -911279868032288127138811553307124921341759241920952706165836425744710536797707331679839381190948120339543245151707278102286069643227393036075384612704829192797150257412401,
-  -1997627500304581465210055053217953878740234405169147603036977629225682661434744776832696771497328297303768865993650305336412653428274637046781512283858435345086779515040579,
-  -2782689511456461450997654720870065056122141980856663315802278677448529322707165853563124113363252434367102522090511028906617530017651034240402893631458267488274739662864722,
-  2237504177255457653829518989798133698970428593753885511990039614877347781276849889559660866687078764115048715270141962430637539651716124311783892683950975384163349423071871,
-  35048618319870091644336228069607605409760303617852175772389251835527720025082197277881526776125147362407223578065460001220232183112825978605855023089841654678273680646037270,
-  164270708901096385328535742607055384798712180383130190161279502575560769477447256774763108764555221716972364856304758156346436727426041507317673508626952386535624760654128766,
-  563715387064787072233587134039872396022165376969704171394081263159800674793424008772474749202346194055582287373300532436844880186550231553755550006410705361665122868720805861,
-  1565063761336562116940750408087594653221549567771341791582201425834463336553775626064747664000403356034579473825606641918847978164603864797886778842198332009421841040899843073,
-  3441331658324781466955439160694017842647631581002680038158258758910656640867396389069390931158303476683097525380934902307936552280100434596421860538029938268509958770712121470,
-  4833521290775359797195358860704938914242641923787524833844507067782206517357760350968405331310071518467361539475424876598568548535397281486326758916902996384684639567493509416,
-  -3649259748223795887112999818849804690178037242079128453253842895986705384599093253366633758745095821768247985990590483845464691520356533799509530314987017693994454247087316367,
-  -59647190353333899348508390521854883313610794834175047508026862230217461089654662519463709470146442259346996444417552774789620361125904224861638202695854272284066763020286117779,
-  -280912153817176191466745522760273953824094013352247862798046046780831964025650177853184400503151739042435665808915111965324349861221737125790373387820828315243162755601640225364,
-  -966435237428570005668890218402062563120760321713497614780900535674267082973507325887344265248125221716673900278613200369160367076691436389355150153529455173167294723288984289499,
-  -2689167939280108163002624757700428556585535816125059934570322446959284638332386660313234938073099698165652556888934905801837063281579806374858289339478386935076643082159055948294,
-  -5931110583368536677931953145465782406366399464074490737398462465257048963196697102607327835303908239467380690314962197235689233601321093538069194832397548271418127631640394190341,
-  -8398477308817419044098218836316998532497123015507565047280143533699663698367507387757398637542358436949997494907158912156877953211664681714561525070436807985482480181043989218955,
-  5938467203785352443984460681302368396370488175020708374579154888122061312327040735561113176531808217038668237799765021090386958963061710487699992945161513188517396919332850314691,
-  101550396961442650263959010383047399633560231167074142108625006294556979735598562033715104159725461208131056345092375466237659200381313332805250262260256916581196281235819246499588,
-  480592011190439336924325105378819451025851082543907121415359245335001538171758387059078576575723847406232910387427931271345449918795227287786944693930447701962414949839270761654565,
-  1657619685838659632387821642448418998523897402533165681071602036687389582524191513408827382777844734362888836332023974524553720790142477033355099563560310221432416595803527436843945,
-  4622764619538637151529987441657730125590785457988025776906064289866700007621746416258344033846947623604571681010341041098313322774124631731992616693714579169105043845634391419710697,
-  10226698511160723858836278162956996374548337325042857531098319147834621941302367396680769276210731685888210750147182455961330458632094320774598029633544144185492660241287853260153054,
-  14597201290396695506690908750224030510303443704512439990551123284996900292099160362464633570803248621115177125000845212407735829294496612675711427133428391956904703642163304222133483,
-  -9639009836191212664442131913627732036380297859257046925906870777152232343473010464637427374000182968151272751861403168724055453872736184858430797338423442731503316384856081695553587,
-  -172956880960164210674165082413409803514540383686663324716569525328550818380092328676783930993978214836333979173787775718542240942610013794207915430531522459957813942651940125789488621,
-  -822565998855439986594726347775750091311148049300844662568015635524604578937572436444098709831538291346594520244267572592730497166303162834189277168877876041800907305955375531749251482,
-  -2844388920621891632243742121136069921147684826531555582301308460274233340541110263239679873330919565043254783890855488499737430559135824311482749055134834292042704040731702630720870469,
-  -7950168661894998649587959554416538419453233453310420316557292292866800649619885047381994726762838097684234502446333014853974309698233095768441567720184432761546129823639053037681839889,
-  -17640776380443444948016957396791120945840500416708941727304478512522382006448619157466128223967038567339662508677588645127421928082719867699281315973253909703904639020615792992727288094,
-  -25378456632977515420265156266668857802273150209398739476328411515602452348418794938139436824729733926572371431599775615513509117377513659121549112723086884867657458213142879350874876174,
-  15599665186522506907265798609211691951186326977797263997867864298105447903775214845651976330836492112905752322649659726083599228963497610047584226508607784230602144433017223197286223837,
-  294680265325092091167522445688940475381210199460043081609397882426533443116825909157982168634628587853415876550344517888353098025541225264922527883863097525521685174400385384178318724764,
-  1408465115700100238233098125699175619985395816489086089334937353740994088418449558446662482480289648757250096322134348423331671918509179742842972206191423932486642303753918752159241817488,
-  4882902487043077082757461793895854883832142984783759367514149999550671042431982632013605155715827374475003957026645223193146626035940023022678505571002668739992789725252142421449662728332,
-  13678381842366665853930170170546554916401348382931479750111042929226580291225460156876600559496983973184766493297692565521157037798153114505979602121951586166251874136476531386369273924940,
-  30442196868959782490558283524373493061733058572317285512834423843329040144540067806067549945884012339760048473600103018518186138201758500870712222111679233546344828863126266664895880894056,
-  44134899873323989129041837808345130569050104634679656576618239932823659813862820652999611567823707211671526059268358467122753162285265195757218719549289319082054794831511367701819623412338,
-  -25161100894205914063505369305663364969283167616873128014567838032052134657665816087856651489886701486460231156518647710024059769558103299051535432771685389832317452796061748471324885483243,
-  -502243108873871018908816692109899907244722141274321969705376313561045586392690185256493619412529262472002965609825615293843556623503199580775717901052752555869563539778204791776350527798371,
-  -2412658578959558877225459910617317436835723991078847262445199049379563045721057378950240855257527462568245750621128125218321864066360667906465941928983786779363316871449052539855418439515719,
-  -8385819552069643020640661408074445327868299892397263955457446021301724765256506682211367825496839421598007353192019905651934932483540979709235132571100958518600320727160520510859501432557618,
-  -23543465346389258823341777906093313089009468306107272076005893865716098952082987965743455398357649367369922396896670239951486922186049196329027941295193280170318437523712861920911357507502253,
-  -52553776521519029088785238395498754749624912355054559473611747471277096608864520926659449075718693518137547281540923874654492063984052013705670009426055640328209348030286861283956252573637217,
-  -76774230051709123710759561925940771096019880566638045237589755949706387218735898028831322433073170131170320401956660673065439433156904064123003869250023251649028607596017790294760352749122962,
-  40424480663567715881535753219629186683658211933035324341639283832356151119764346303702686110660234297894041345406694425559911666582592879477937931162347980375326007468184233532618908511223697,
-  856287686651182637512842955154478420148624601010110856234321002463083051889435712096285851552351806802702859618939299489164142971464083546359480305835356033715174161936693625607100023435720289,
-  4134411483146497734539927322455220720560934456482505370396773959032553655235597925707383077969327744317308372895501417354643225161744562110125996208771849185523353523598980527871244632052396366,
-  14407382564797574832458928128223917479044907449437731056475799135754914679129639508599804377986573227745863563045091638014929194397781613145310974299988376166363641059543998673291295935242119778,
-  40539381824849450832286160716683672836259154820278033648688256907162127603824371824369177132138710617776587150143438541792084187997258877720058483153264954558216138558323667016030862266869754560,
-  90760196821544204541952010437102755449690222670830954839572690709789091622196911384771792870356519303961653142122386713327541725203411061434465174295612044740382674632650760130165013972241356709,
-  133585866851571088037153946715183550646384279473072314156443410449416737310075013004519362282362575198361549256333254070222756129509127121793542332400921648784441315777218551115612629697461631083,
-  -64651666294492060041938087411357683974533026790099634555474382435873147949209235634239703201558067857721941628964343727109424817892571539710793640369590985665356737742167945750778238592935558452,
-  -1460365383213143694547054501691614181814408971811821940733842840098595346054833317484742553557198069796847390775477796628517807604254425805140619445488053103621609581875346097159761513330926682611,
-  -7087507247868909052444529159919631665141138358771932673265747111016524210871709487237641812227647332742455757217598100362619189246345996270153332440547694044486015218019681773828587877114900783405,
-  -24762290198638885873806421492112073303762254701684731463379176760480634409626053832700293985180386922748418554791686135667617048267319761499431636172989903568632338863854385018173343028829484259436,
-  -69831122471298926352328268793019544864772986267266757343444031735223680388780929077111600494254404608793071376748443779647907163904140947857500854853348755308178725581425013920396018156858936205680,
-  -156799511544589459333689517503273236112716744288209746713326902975303224515421963415767215028918470826818525053837599293819564079033822064250996603600515049172218904702066746588525254879196585298704,
-  -232494597121244323177764160959324590852589459105050984925994827839765485042298709510252306140970398128459096605019452945978243458664297066538441067324047920763340567397428205254195914800708454929302,
-  102846855808039323286043867651683981422344378684227673705383944002948639218526525157360953057888767549208179172960389274832804218705497717427992413570461987181774170908598312837047481164548012610391,
-  2491340505599878928656777977566953979612372688860918976280148407130418037752264505913873342321482999659964486898226374084797472199116395960027498937345273264655955748108891717652849722645042615985051,
-  12154288449609489851388021433699225594687746201019940762916496016946034819521407843529392840152171976768431289767184864082562251181862289604970964519558653304955662266403623046278873113326766542219044,
-  42575228995555927836762681832561634423469812000719678403997641473031853646929840806704696430827883582492938533396989856949564274407823564736099314340052205616657509899352373898066271741442442275842216,
-  120331815473653393609732297006846159671325374351395130487481818692076213033047807523959566905107625258569164842225599642764170528060525885251284347596165669484657315596435104492022269533049774604251296,
-  270985629533976130643362885652086667474765211601608935163029408082699109648989276132545539134318004082065919170823181581878917277283302334618394255989954840790398642680336063784861305225862841548762171,
-  404732754685382301919941120172849439345618873794288383198234213877532011584111357026519333295931150290950368206425829717033895277977556438308023628709718938728786312178928038099948203896787805574002003,
-  -162572572046653667570039536572133814132563352769421459825044102177333400837852606291492754821146391855137893998653273031496991042969381496481305429202629821835017430575229797923993289463283983078747285,
-  -4251363473637376288029407460796170062622350001822832847805066083901977758163780051694829512305219614004521209237992714006537801489430127928661386104095956890114147003705929451432656769056590628218323481,
-  -20850489364549739861735140407462340820926994456471746574179553215868772128892481599709701613727209416250055521123989458516171002893797977272649606235416308161911277297889105196625746401188312612485666967,
-  -73228177399004449075606334653040360530247687336473631436441230950138835437117034875188673613229028467585128891586667768343889875975885430890073107668452929631497796343086622651904506178791060704942447689,
-  -207427391816731377236841259808469327599752006454365519229353031039054098157941778613114800420669239799136317421634676874810261651923529404523488556495814235570973766691336472858252999403602607252292603153,
-  -468484106156931930119692328198000125584192833764379012884683942590078499171683914052269775487421468337317022708718545620644040849941561882159442248813488029293522335104147541049015805444348922412889077461,
-  -704730432512040826230910733453283874480577477611317984489512151403706207021776893054724992568570934763374469947313605092372209058545612051475316231762348166183292285359593560639458224272966984817074457359,
-  255034117327424816112839162927683396720761031051109582469999096495250103459711923719831337638739301841875303133772854440687537796368754711515818600669701187348922953846959512663156369027860657162772035866,
-  7256731693619967690851120308376023029171125574205967435086532885117432388204949845103062204806250780905185713148448955777304831416184966593119350633133045304918572794578829314182459218126340711180178132700,
-  35780663771503587069159769495012616230472988209963120184743949146290371095529784647480379531689426232775881628940965743324887098309730413326348521341239404448337929281178061734110966970909334305785206493851,
-  125993849036078313890555480375533973393573997890729918680320347465828982149101251205744750861814081511162746240798016561006287141638186259299733409634461288416891281387981453736721080674471512374361071082178,
-  357685086234820917460960289875599747120380047107543537555329859457401333778285726039566702219410613412643430463313727990792553408445211849191042043435599707539829660791228537192268461621759581182481447149624,
-  810187472437258787247701213587708459287378480362474810114805500979490728051579488690675728512247525608748672496252987009422453147112559756483213567703000957151298139824978954573506174548884918350433386909481,
-  1227363320282695952790386560086153616266875255487486615195667579861443192613231028912586225867734453553457357816232357212382514206129770774786766439701389939928781041477919306817271886343804457072322896877598,
-  -396392430812964791286077195786378053603245973775742898377560095412800453463961252530544397302426515726679420995733015372725984385748175449225699043124901828821982201248180400820758610568412321798155366103572,
-  -12389845347053454289554719253495981089898437259471103892850252062206414250722926739156912351376751406605402212272737951823538524532528853215052891885800434115378542616134673848198644192240558344504623472232922,
-  -61421572780306232475321411720622989706410406357649541409303250327768690004792031277989784633108244093016784327595332327103680108921249252140983728827829470318825428509125876479073752567880227261976170623843851,
-  -216852993522565434544067721140648156079220421384198240406281872109688309364409226513026973723454835832723135378597559741509772287992523478413092188760520696746333069767757546760919469703144203979497317330338202,
-  -616992349455124097788541580210860582850285982288106995658771517326741225829750345438685927467266669184893738739984596339289278388451381577445758319611593239266791253890399194819426217038962931731720957276126277,
-  -1401565813500865894172038302370822767399366533371364472950874118118588832199315044091033151807654718140792198620130591630299630641226069711250743037923144678303051520637953977698024232128012675798633898345025253,
-  -2138036641468160795301393823864296593897641821293221948160550372945224134710995474815084319026065404520676258083923693076881759909812539717173800481301692262668399115729444798066373927284510084344771114071681583,
-  609064951758429757197770309601032101120262805602980288057254230951932798042901842648185206547612763646335618061352369821785364404907192222569651674474913361340297968615099602916803551730630495522356121218808310,
-  21159100691242142754198431815764847237261918539555883754053199256738538739366731847588373937716689686576357657790832491875376038940415890629974832052813701940113360487707168701157404826492945333106795850985223117,
-  105470029119769347560883103592032962876537644068791860126252926160961573224820643492437467714410478293873671787454403642203453199948664404568954428412171664393619803395591335840737863952722247260624469773298903393,
-  373354813110588810585023759295304434379380608695258702579129475940140599839467480537715763321022020308491429618981300033444249167679816218139989794266167055035250314702887481261690072076126172263050524164872160417,
-  1064629016802816670994119374115155677563895542183930677070166806402007889532663589791864416913656721201151313820481017369019216965611398153523754425619232037673083178245829276377305426956522954859934687362726668126,
-  2425349029411683656318056368869644354532173927857361335226817868380769444026191870089709868795542350597669273300552572018365710997594850190544242893896059075259746746715801054063550521748072723333941541162194390956,
-  3725166300360556112245779280742676867403553143863134662510817180525654078001885367846068669278307598396419536607844003503475320152757000962397269169183774734471436609018876861887113465071960186078505929195657373573,
-  -922302969775905050644396990974882005797927669990176844529557301591197471458662132547389908513935297818505087196590897876970766467506987839132184540706517426074284331696124665885851776729621168673509594677410180419,
-  -36143459783860255195448384887439335229339817322160197870563379912942494577772933872473753581986345602159475866656741656398625629526988367332540000938700903629824911643518634056115721089744865071131095468663090179072,
-  -181162453398910496881061546192306365489628609635807567509794964167964496074099174245517835545943538354254761860481393367083640480165448912337973657326312225860695554149056612223309330441593099673419411652782185964259,
-  -643004252769594057525860772066098981022771014744658401728822038675239873474997483155831759749455174666175381670206202767690975918001684057566176630656615164221783816005719396699975538609609274423358029923181097994061,
-  -1837604107770060374642875952401253859129875025634053351223592920245427661762643779747241408576788029093619474406994664199540471821110108396609506737764275609586914891646528150990527245133002922628143068169072102391527,
-  -4198203141936573047653027501166398471346444681127245309539692079739460153335964576296503184977310044940213096066297553922708622545877324566925086304067122020473484535578989661647064903645412971051839194781485335253670,
-  -6491745748885215393637729164150155508345194857533015592097054652116252105732846934334058007330084907417776400198391654775064180160447641149696856325675951506115482996437623802937060988217656855157285222092726857319960,
-  1370303332601211829993550026882395892421507243476583477354641394540773234478647461369460624459741758304364612600480842276327903320420137790572079469918078588223135023699787260724997078798424905183211854812918057195664,
-  61753035100052831573964612394761911412678629991491668325396240441505712900384990461977076593233444659632555440755033811367327975710101291354932607779705774806965495933028765811941284876146610138493782387929185076332736,
-  311267596997291992381929674805320182616209109630880957700638396408199734695797660697454252606011004071597609984006561119926188986473807355379270172690037675531746917405255179855366501697937764021337050037948596838519208,
-  1107738867664693466563686472841806458841540474330260295088258654973224767772533985797271854635194968536627440163559444115618770724885660006776518278836965790494779389962592908822774049003325617832200590417795826991254625,
-  3172754712260439985283089471612720968225211283506502583841997593338355899410764235879339004741124557970796486539714578174958168561821429077427641003289861082097238779825795966283987619498730460015184952456754779996744880,
-  7269038565565529872416320767906067289152448011849226574063579012369338121302437812720754042604128192391822870057541325363409220987712994322115301288082614976695011372066884082215278455851416768984675382448405304609583512,
-  11315131585997574908781301013294207388653731683648166171451338590528763988954220113895513309708339237897967207076263277104910430734481171224861249318044018897426724257994083216370446357123559279405887491587339609950263798,
-  -1983956064025685163437187129636508411264475080671589613022918748064838392311448302639394226439152960757103134227721652524428884400221548940727378113389598833800759510453548088895096653783497400655785212953447784380777251,
-  -105530499180851786540187103111741686785243774145579533556789621061183578140489995738225767192881629341023509898307952209588947880418317947518206440846190454671192115578452359577447421094355412587214767565883455860964527928,
-  -534960856605423994980338546259082612874509353966575817651597048257036523246716451706930356896107878506141256333748343435713254296848574632998678710852814326728956678928993084583995825595199728076512081417550446916078336101,
-  -1908922451676361461602086673412217248387864517651626547863509338018375056891840696677451314775235754914899693376149193591321848207198993334823355313765596094628900284620932088074780850735505733548308831973180145319426280870,
-  -5479587595357099277410244448785136241916869121179162795725157663983278073016079617416943801239030562798453272251455410056592320104031945347949932891105606605466096708511935749266665450333363806342631566959701566556242062978,
-  -12589569162522648905731518878342492555471417579051672762035886021339790370000032448228586806891710834754026860526280156731740810623187834622513589078841404526506181914224273616494500570625714961214644377657840163540578341079,
-  -19725911836009305649906404579314590040497202552398355236401012971533638248487484785906038607179273257976042405488589345088645036845974814197432771917124267660879948080149057742750853733033581773644333795164355884188398258999,
-  2767951957857470487417346154274358480432174205013862805900598194407424275305778809292208229999433516198548289487613537200010606207267143672096688428458924659011931131884297843742088236058307582947007238982835787088367530463,
-  180378162447145414107526646840249594750144403162597297243448208398480039379588262346790046149652568034311494032384198934310422712797878409637801194049725926796921558078599769499796898375764859201683789956024167159134754093567,
-  919662390812549348462646336224348721526302713687576409785995671257071197837544174691468155486249747417788418130875913531613706382870513472956936255602697182782090364738657758564523552252453625866397578537000534779185423367620,
-  3290505184492728870304392831616200939214748508202862217981028956486074323368271570278027386140043355706311471775765726869303911927274217950820181878331655100200709882108238372683125676761895327022636927847311967307388419137314,
-  9466342106583856811708829698469248660128859719805018298272820255781997594835598339883609076454224254897240142311574163814200950746755817540141731544792692006594935550383428645451145838105420627642787056607010267828451384843889,
-  21810285835499299347163749834290485130396480298524618666128511638958301031303458992943621840205677753026652934278287965056866239604611660917318244426488405950636827092365632099740890943392377360486103395273676895380975518298920,
-  34394672614424791471242648613137264435064828510312134247098856374186336355359805352282328868955797040540249147948200821033789902865712066756642845880846459547425642214309586866537473192101958790866575050276602113859081493141806,
-  -3646279098744513537914601660667654630631307621273592058570309590047698822958144908678096869071270351425534425298411405071046710910425420514718944772644931023597011206152874964956331287309743778709779836280298041199735307171249,
-  -308369577163784045972876728380371390941259469409772675141899174299387672778947356363664434146362776091689195121873244184317602863966131428815413607683997372211998558756681534102834452602389368789600731611963327750245034652162082,
-  -1581427528525190038162926193169911767298642809694485799828691690606608534088139172339316348885394751969648007587245042481190446768236426795369841583757664645760985917498257908240291883401927330000317199877255092822083939771957501,
-  -5673571055257091760464533800996904329804668276112569013277784918212660366934807854544076145357211039160171875609195207496527612048053573646535785098877901239450845430026807954036256473246240579130619394248887171076160219582804820,
-  -16358208565119981767511645219354420172027827342840329131869639180556523467903266618133127916513094003763120304649908759811164962282166887765315393196159859530332025097478299411563995661606562619118302576764256278304104096323442941,
-  -37794171195250273444966078189986862210781985554770216958968580934694371452872982887795247266848447129739827527043230530825361071940295965044177770235023600386020568912897947911958882818096683058448617047945165388318065900616521330,
-  -59981767159005276889677670324269861519115993176180238505272630125336817699303018697020927303816954129036048985975171358088778788824129687375497659121027020932763451384669395043487315470488486933069724579250680028971745623176562274,
-  4342147809840421436308658649445126534883137077731124908084209342141177722300001486819233285306295920010405699908428137350724910360816182906119462826448142265776105907833669854847004339483003742423538619201556859964100981662715783,
-  527273738638314314022623582126741325829831187481429117505720924229971371847670590444797194811224132071778850090227731733350598315516773130809792596336645026653491415438043378564644539055004127942843576978768115978390580633509032604,
-  2720075021899592552577191402847882995828807431257555061652851317202646311751909652121578922613617702007590338673394105247966858671132553422680900708784652050188559433600201591869288750093812342714946794747034959474858830082354963691,
-  9785125982532374830219505388825782850386901191480107990501447093403577544715996494802172500801385381862544489032978551187055900152376503107238223906060930619176798914387270320195934558294025183984818226612536868515806223157288599368,
-  28275151713172714347182682674199369161818929941067589256726286856940707623706878289906703796350842859167475397817483680922356318252092738945679558756498564982272947798904977949300197986784328247154695879284152899439992208890898677633,
-  65508523743066969656010031793147944628536830801116184940592074749201644945673511436201761851691395088860546487687999798141258104131931482401158668042940364980291722436621108745350115481425000666001495385612022082144853059559615122010,
-  104620986542450728021176524906824396298061152136945959210745944513089280576064110317445702934418196870684548048201986610620279450993933185404136861114563602096397786567753955493893480053064199172817632004567370002791611554999777447977,
-  -4125611798576089399669874303009210254398029512823768936159197291844936531858708931248231032413899497278563742124500055107883070392155056422901386973761996715883172714144164366851375246786388353562643064734486991805147130524638309337,
-  -901723469902256064004990460803388023983361968322844552657021524943659347085119611860391479153536993697564298151191202378350514629624707618387765230109232802268704411039759653910528061541804234563277616422520228207718143087613603973885,
-  -4679717203562885714924862330811579242057899256948647973995491944397270104402122969486023199459729620339757446019637797180882742255943149304968626287152088526462341817620754904505813398313230194196698343250132354467396518721541853851686,
-  -16880638709460931571180778726819555801765961393029748512373110769813170178760870067589292546306127678831459819384704815267926085562573900317685459221895821948086049974003386243667602906118969662030995527523580635027428479622168021878372,
-  -48886211618802909993654376322267308523342882570348042693718789148404532901573630222015553587410057822225422613357672217539792209801749782104957289347743276207760237787279797402361125383852278473051844223927781624012726620388741561318553,
-  -113573497605324866004698515288172949787823852164647834438736408909124881431766874940617255941655648467870928558231066246001673095582862446581509771316536744716679943804130170201711532330694350957707980501036307485161479047341309627842089,
-  -182510330363857860443896520970050307666161321887658264523850576915913459055100150767915095508284087406759450692982515348275684775682930670797697054910635657250309106539224100586693057085751633609892992182786140907952014649082591056319186,
-  1299587100767865143110686321556329668738477621629134155246353086241970966171509980902761743645813988431301575966915048278487611677400173718585645273391332349088884626440486229459725873154088602348081857027375267214663002123439840880615,
-  1542335652141301291925954230133350174114366081662824900381539918408784886948762788794571524610143539672360298603418985111518999451649812527909628163940287854703937181475041802828045722137934271942935082930965241720837584128885619445460621,
-  8053080346586515506286095440886783673056641809736984418206901025361378683246366867159031953390205442114457392368953078983219741961758001404818738681580745798087851133196556483334706598135285208825894472679967395988741708604840565515296018,
-  29128661130739388474570363062189384829246594918211542058424959909779970232843153887378675059432804253115806389614913669263248639701937744823129978838651398790406535749694847941389849008572318704795916670614069095269790188820266043355743418,
-  84542829320197952772277760617262106113697151556900959239132300401717854240667169967856833452584545821375972350649036876485518497109934912995516839743435167507148248488504698456120895786941933390212157338306513509918932188804847828834858493,
-  196951462512953590050958414582790359906613245783206106971940969243400847801891880690211563152468571053177830685850075327069853033649218032195872503939526821894293480780819140890961814741797724211641272174806856691669378787937036485067610069,
-  318436538050193047977102511600436950321431523123645019635366640837807727040173855242182058310215246112370983478450823913661247896646832558720295595882707025163212042136409818243542430605102762987017412592505952091190598749785294828104650733,
-  7823472514585844174036901168448796605334857584960136680492930499241005880512064141975984279095368586486334209564632927085191151677578588502484335084826532469017246935260138066227315635248766029150547299350109060906402540154828974696934928]
+  -56,
+  1569,
+  -27710,
+  352775,
+  -3440620,
+  26687693,
+  -168685782,
+  882994759,
+  -3868081690,
+  14265229038,
+  -44369504097,
+  116051425440,
+  -252823698735,
+  448900222392,
+  -617235920576,
+  560532672640,
+  -45990164003,
+  -979162468108,
+  2143975588424,
+  -2624091226032,
+  1499588881436,
+  1569743963235,
+  -5634387422762,
+  8130633921102,
+  -5518981968267,
+  -4642179730363,
+  20592304989193,
+  -34023440942173,
+  31015756290683,
+  1970476232034,
+  -67373006039877,
+  144482401224003,
+  -183114829202602,
+  112639699366658,
+  125679001881003,
+  -523544441741757,
+  942639027127269,
+  -1076572634634530,
+  489783616361214,
+  1202078668780016,
+  -3965530429779945,
+  6842986921993042,
+  -7541889422785996,
+  2610812271509929,
+  11115299671877952,
+  -33284156676862845,
+  55425265253457983,
+  -57348044136693144,
+  9429186248290389,
+  112944957745562681,
+  -299271531200196709,
+  464681626802155024,
+  -425926736448910160,
+  -63420925707295826,
+  1169472645276506377,
+  -2711269809865105172,
+  3850656776504444865,
+  -2968245464473671083,
+  -1904591226533871342,
+  11736435856975670750,
+  -24219727866228015552,
+  31395663304250073553,
+  -19233390316381752706,
+  -27761048696011040237,
+  114210903659366217628,
+  -214485113302300611918,
+  254374679953353055524,
+  -112208950902187794603,
+  -334328662671293074011,
+  1095166601275742654665,
+  -1900153612293376137294,
+  2056426369319984592241,
+  -499415303909655898759,
+  -3735521081538650120732,
+  10460616191269847869816,
+  -16877088166703774585951,
+  16472846243368175719113,
+  98590832613753348836,
+  -40279488194199645509229,
+  99755010937250272932432,
+  -149686588222498784020855,
+  129061320332149713178520,
+  44392864778918702372366,
+  -424228112230362835009017,
+  947916491774092909028208,
+  -1319750486492727830733594,
+  969954007610505289002195,
+  809801980942355827262129,
+  -4397823903460965480378976,
+  8936298919369741980524650,
+  -11542694621248728427160908,
+  6851078184259873105770830,
+  11408444938716167834953887,
+  -44222733498245961640080517,
+  85111430370824151834032281,
+  -97800283578577586512587383,
+  42703812361137805210707102,
+  128432642239762774337773886,
+  -498731283926150711048298828,
+  626273863201749638135634763,
+  -1249212043006177067493342474,
+  -658470856882099616848940082,
+  237577464589474777005281406,
+  -5496532423777156958107919805,
+  10799920652975499387084592205,
+  14444984489785433872070189069,
+  73172990144521381373137576026,
+  213496105900115271789618479399,
+  384815633047396960655375496325,
+  807763497521243619067496608065,
+  703496820774057664346212780921,
+  -950637369778853305249359214558,
+  -8125493188943628890628419630408,
+  -30932656825438492335779665700867,
+  -83240091696339870568486073738248,
+  -187263089078747210608144335627295,
+  -325326717126763994144657588700141,
+  -327040235516545770751870396089668,
+  445201847115751126382070683706788,
+  3846907231367516767124844146469147,
+  14018310221734843472846324941015886,
+  38447952206597463524926455778802052,
+  85214746608785754499185010946524698,
+  145462802408161944061806242273168735,
+  133520266213886985467822959763895107,
+  -276497201695204606244243400826564688,
+  -2007187365036366612576147770930077613,
+  -7190508959696254401447625080329757060,
+  -19749717581592152524093408439201679752,
+  -44321857650180606657902512764026879826,
+  -78070965177447018379116177495529207160,
+  -80734982754429456678145884114653814839,
+  109517966136381937157844430388773567447,
+  971881821310743836033319509145164256084,
+  3673786301256220629830880094557970891761,
+  10558507881850615249018833573181540385318,
+  25115631236181129325853135243681462511921,
+  48945502036586379927173165192596862754097,
+  68335120289528919194518785653775504267319,
+  12087972731424210473096901500192646740615,
+  -358086492800666066595163499676533228469271,
+  -1689647112948165121489076141365654449892051,
+  -5475857912505230438279587506703866140884919,
+  -14574431159814781047069813068672279079162275,
+  -32904034152866022182012050727418773112927040,
+  -60811298860429487571198698775176568407792835,
+  -75377773773552713567031511172875369120132817,
+  32513304604387750375610213268400581554176623,
+  628435482714359160423598595149415940109832227,
+  2731937649692284720402290854366313185803051712,
+  8785971054010782327557212446118256802428470362,
+  23670524788206193212443400875813435268810348388,
+  54304046935023137741964803047784217854462338660,
+  100539722135834524578889360310686333395374961737,
+  113145719945025414103052604518975563864656913439,
+  -148153853502804879912247790650229365647314351401,
+  -1511369426803023999660828064187855166274664891185,
+  -6315214880973388471208774383949862587637318638522,
+  -20047377092330668392875727639966786465844877758011,
+  -52574081610409415285082676679006618244293716411130,
+  -111855378067923084326101967619910954895878160946908,
+  -163068488674535343366276540440372965710568517006208,
+  28044220845014741752241531442438692603133822429154,
+  1365371093475149556609267319928995109602740615094016,
+  6566621012835362139337839288634599581706907686500184,
+  22240518129408849546009508501245872876334480450627321,
+  60340645095596511823009566137106831924271728019951549,
+  129010918739104557331678780248956194007394609998960675,
+  174483401128792367464415759855361305971458623320899643,
+  -140955622039184470131602053038165312485834815175758904,
+  -2101817364648538051521517850648568399303016487385668759,
+  -9525125498266964867246677206177846864319793492030403187,
+  -31480512529675139680613118268532168859221075021074155163,
+  -83282822598704041966227903726929808007996569631762449469,
+  -169293294572670275662532418400497149076322459071089897656,
+  -186253343210756234376698145350413693978232847248431875870,
+  433174482756565589473267912295202046542645957554611352785,
+  3761683772126879725677365585071247674219144593191473179704,
+  15808487951498532959913652222525472924358545312281993597138,
+  50466754726155980987201920610384095675915788856767570132234,
+  129781878952390978982733386002327345599686032943837785947314,
+  252561840083606255537232494418465258659156070771175360908360,
+  229399658899283680898966015662984144066601891808903023217952,
+  -912144782732015009918213506849049763539333953692471967672791,
+  -6642091735564643233817866635254198228731036749834413890085424,
+  -26879226883306621542083287097255759283206950796371726797063634,
+  -84236654122463757246841459375813088858166291921535259216167239,
+  -213557023208435958009554948335837968801522043606370676602268546,
+  -407442068835752294489751043463333323144179764963296963629710719,
+  -336885979830207934869753189883646594077714323136014600678849891,
+  1647565314554985127554048852647254510111615563662166586614802823,
+  11382246570310507774766926459421683853680023371263479688669780739,
+  45474208845299558221378796111662876568596135731252769631112745084,
+  141654703987438209618992171873688363576340935514881995489933778978,
+  357750190363753270152996091372229594087313796172851705263425680971,
+  679981467573124748486537456271832668396284761983907351008405064016,
+  554278337906518618789211921637431334463675213860149167430687780931,
+  -2788407819329719850443010151084478106975665924298636086273694468511,
+  -19140324901441888512924812538724393805812528120718284969643961912304,
+  -76378779611803710339307490190740086264757204051220907204429750816458,
+  -237949337736933497845683488958377981316523192773270475906047198033455,
+  -601624640360067685437213808761124830198135917629339254118651907269135,
+  -1147240282625619814385447718691142674901386706100580570067285111654970,
+  -954387058120954184307487552827959308375761246562177183475929261571269,
+  4600383491628905963795341241680547073144102265307153960910163821152712,
+  31910685807164812681714442278555542819404409677599524108805251076303118,
+  127763729575007100586615769994102093049315887577368330989639174773226998,
+  399018149903968926423455476234168097781846170971614339946222608846383374,
+  1011795671470150956455662463907791670507394277623262802684449439070083932,
+  1939762996296428691040784705659482666956237405021371334116083858017146751,
+  1660368767368603695186889225929360293665795362545957020016668773401205467,
+  -7533546355210158194672058394244688663966713943545788280657608413845011104,
+  -53069219278284857640821568318379762339730485582195615587135208227392766840,
+  -213460936294877456996872776839084441719592857203553467959363271160630640387,
+  -668723118043234797574354604489913843825338183880169223462251762314387421274,
+  -1701209430436653195263003682503205583714907443981002406752117559707625721512,
+  -3279456813065502285901621635875422098460615232290986216770026346489172541772,
+  -2884371306325745062485936126136560809942828727312286192089062448214326484157,
+  12337753819538424473574834014656182523904632474216378299544924342831819372181,
+  88298459772563020380081384772672576757614698421365653335726646807118218842657,
+  356819608146450213330137033345251210707896464642150720682987824643806874005192,
+  1121252492325416090598523528986167479792100739734920301288220348990130432258755,
+  2861321385665494674720058563269180333188594442201239869700662239465289366780185,
+  5543912221078312992012200613826429265960559521035122238174889955619953210970166,
+  4993612235558301450502118725330705563156510776089125150239887129916819691699152,
+  -20256384061987487652907871422340741243400387800860203898214274113186778994675278,
+  -147150565961969131626041219325955008908555332104387071088057367809141923381186897,
+  -597234579410911281315739508690330165455338615040514894604216958020282983900563569,
+  -1882080169442221281450524729047275500082379605888181626179944775401494741258436047,
+  -4816748951463725808147131381450534451230572705761455461015868296498672589246713305,
+  -9375968030700475867669596711549565956131814557026187485840351190901271021767743267,
+  -8624284741630445657357413535103548921495474679736626867677057445932264639743994755,
+  33349421282267372122082042204431140760554362292451421891475670235197169585669757719,
+  245685610225961808294145968143340142043049381518997722209169479438490675309750764667,
+  1001200476539280818250408726523642263756570241747493865094977442292266732203094995318,
+  3163528966062861075797072761058213809838047375700616738406097450492477651769074004326,
+  8118202939923560318679338534534944219258010468010526408614728610150906579062631867103,
+  15870654524087498744736012156836476374557925976812575673559875529135125194888956107101,
+  14878526012504212841603059715030281930559554838728015909390611886798954139604323555541,
+  -55031301436924902734092706774083278820876741424781621609054406026369873531013534330276,
+  -410925921787706978696995650437100574495167472776882972980140441606308511059397022676249,
+  -1681041092274646111718291779217757406774234512067053165439999423052299807586822018496867,
+  -5325163003189104669340242224211547701174910654624385780232337115329851093689168215058929,
+  -13700660476296292473094346351583619655248250056188184358700552803839128735484117209889361,
+  -26894516732324728308292969283312763958652931292368639888943023361340608462296833028598191,
+  -25665498329578307684375241886488015485711492773666710028512317682400315643967768568531519,
+  90965885851336034847796342864503172448518470573988741845394352004292621894645895055462297,
+  688380997294011749491837221647528684987842095146632076423908622206943185582260569421884337,
+  2826667099829208253593834462789883052808349752748741692843228510707998290140348878922196905,
+  8976429208299909694234440667126163180800845467230324255164220176925704464452034665591906973,
+  23152817238407542725129924610875045451695271176156085170485022220814032836819102164801238388,
+  45631557920902949893477490179234026512483350826474305603704876144112599605018354471283940361,
+  44292499383619799499093984008503985833722114016875969538079126514795209507360712003647438711,
+  -150555745248039673438198313365178495834762708844473244597042279657310150313725800211467226789,
+  -1154768573846246117961256636168495489496471176616217808746283588101842870380483811380855536809,
+  -4759466896579695215915318016786519288037855798281233969303797664681711164839873842613495878655,
+  -15151246089668751030294049904760178154554889939623254499698977464086299176719166615853335558936,
+  -39176486113448108494494955001712496133293257013617630741745358494134858679631618402810215413514,
+  -77517400805556927557648934026972008691675582360869933050922406567228809273100207326322190920229,
+  -76489990144199955357463127511148807279178481031674757468550101799717139920544707622501326658431,
+  249420794006654590328746624861293642427640746360051914888773776629318161982252235002622867828614,
+  1939535362710240277474645139889234539344194982746479193507444676298680989778633278432458133761069,
+  8023826211163555180348985627112230717499707857832742335752531240711612701783963373830404153844798,
+  25605204084333000048922659881276090402024150077411786601089364970917836556987802138845419503465760,
+  66370456771973047207877516267805429999108718891459260038333684867598199076076759200553390590036324,
+  131838954962961166258312998683801448241668301268312128023791354257358077287824750661226388257932771,
+  132189959229619402222453356619258293067515034690298045829044390973497807233449741857413949539992189,
+  -413524157943120249354202091956303740466594348781239947127343463103388222921619713596473484381694864,
+  -3261289894645089437392396851007667290479184142330743825483218274814963067381485092567135973750949101,
+  -13542665357606058039649803474482322306047710054324356524288509120003472701627492881500926206352706750,
+  -43321865100117309730097683675634142543601719809531723514333941035631194089755335078957327887960160425,
+  -112568973987011145242769456927996088637057742340457046100955553226052905007696710053280490220620979981,
+  -224475695833112765500593921354056239897205194888024767015634438178752583104396597779071536238283314546,
+  -228612684730281168823082890207375985791594082847004097274819399295043071521428913906515197578201041079,
+  686040788901713087324107657569045408640682267106116317104248894013878559559010942697578353257959555289,
+  5489521583566736008975880253327773173790122943067911053930595573982550201037836895562288791523176117724,
+  22881961403033100858197354480792541160839063475598346909441165719551604436809142845520363251973218107803,
+  73375893031069883893128628577748209700920843317471965837557124864585571621549449204907892607291285051619,
+  191128883246367913793660641406856217203999710230015023650047772109860669750978416353487597453024380090945,
+  382600516397720623722459475973825889274103371686313817646594533953764279975720312561647326308878336406720,
+  395626772221357752367441656531948673774774701249455668750659956599793958245056946395440538126706980211044,
+  -1138792879853259173799127475791256182433122800199686978268891519984013465186201972771486522262287456422649,
+  -9249222652431894694454492255801623529642620420388925045768053857016169518078340695659929911201114447684713,
+  -38700925425643678794966176535412419806511813868906219775262787312432369310681855316517487794387579990151873,
+  -124405509516447088740747068616490061894337106022956920389984385046516506890966562404709889166676041620134387,
+  -324840483874188176199114145410295771899774028150086806142172941024457613537586617410329806738136499209872710,
+  -652746224596029880574736952284763059543342335457172448052910951318491189184792841584533633009963042372663523,
+  -685060283198382197761298403597330790097766647598620599497925172659712180654191192619790890737412948602013770,
+  1891288700056081776053575954486866771221825729701991911177904566617873697753094292539313171436233206528614266,
+  15598344136388643426068403393852544745410731052960588439418048306702671470732272669502936117824453171480067042,
+  65518633020527291014313192362596125807496899859865554093487128209951644012897523996292972023866735215802933026,
+  211126069233553489755712034530116199350050806782931562983571133619736468678441998527537913043290418385034970130,
+  552619147918385628748324824081963369587441583855241686727348644668032758152162725548786081690167479043609986548,
+  1114656030553812228337639163505691957956678256572750906287830725888134473956467418207999342009339886927061702108,
+  1186881355004741947511241257603702391257910522662123495474320364910445605930327786176456720315204629688373831454,
+  -3142419058989888370571522999128159479720814852881737564112244728383347956981383170568391504706770557547307559502,
+  -26328965772579186983623456756387771385326138471090053448769548831038929132504602815592801236551792402774444390690,
+  -111020369082387793031138703886658504154819688928247671643218974242845125433861988221226654174381574373329466845716,
+  -358623578298621507337753945175341426815957186720575522980642233961837988755715856091163178642472291449403955999385,
+  -940962048947602717357013172493220217519637708574216981320361307361639899900911491648493188743826674622610080335007,
+  -1905079559255450045337970178901016892495179707273391343204499196169170137791130550746989377148777371364219060890259,
+  -2057326034961729931969186548268009243078375081773705708019089540741113578854122935503723380562755252960947795512996,
+  5223221482474079910850656765097744969790886515967716338691840071837088633801234290642617645226639197424348508181432,
+  44478711996585403024002780299880841819554795377734776174247442718830983851199596811227511257041399086390344347072006,
+  188284973549269986704988513784501449995172289954847322962650892367831713711608036524282261236269647939529402701265628,
+  609692991966889720333674730967801929723769013536709100030675311654054504837545306182936554782313213833142252801759751,
+  1603574914428975631387226718521784661087839457225175225670948975096419932666028493136849565102412899162031306633012985,
+  3258679214490625050592885683437917003473626451827207656547659115148781816598135947973751503180128616120703006655188377,
+  3567810435310037029120871633801632808380194628394451659300965219357209714583474583430920979248326004391263234032044243,
+  -8684701649234379107238357593489248009741120163533767111636218253076968384503258962759534879913943261845823837567183894,
+  -75199649671104512975153014771495081330921138576390791179504067061669998712092354065737840917528168857399568478172888253,
+  -319584680594913976342593868466477800652026683938802203441067231401058029445231650871280817994653574570701035989981963406,
+  -1037387744105393393445282505245579327056930424882488570046191846199662415552506496202682348390055111904700079817691156193,
+  -2735014201698203640385553022043145797295731452381360507821128619724906285949149448767681705888661792331682699073670263956,
+  -5578388337444025536999724024594232368088484201846212290007074524712212547112814227968059417680456156141265791928859428806,
+  -6190010999681476134864340242203042820819953484577318699646376409542979578642509118051653962196962151668619040497208852612,
+  14443973331907462246905514367017348564401057804502896930680657430113315127713254741960412485655813371276646804080344465702,
+  127235302892076760515055149595862661901097710564281007409019408418925778561659459796391502896519519466476904544608916481509,
+  542871176906035818995719124516763921602566606712833898581104213751570393268625992682850508739373370193114059599828244424962,
+  1766493102289030965009040440998785531092586140405480905095411807667688792303643123106558481189409640293597891834271045686125,
+  4668384692802426823955488291527368798156185737647746256638133683065287240431878800724210044203011258299012035696609447648758,
+  9556489171291057626524397497548047892890816584367984977975887238754653885997791992448259010285845200159921474603425363496492,
+  10743899901863463618990123239406294259066212046754321046944626451395477355755345640044947359179615832755356099294132321881389,
+  -24027376256792878522936298047254531600969179346638831275237026298566584443499686565184562619955407309054625935032970571214247,
+  -215432617854708626478381391596483700234539564529203190865426475983737601299787551470642250140519154721363482680284992385567080,
+  -922852683265014013038649131265159337944116876355233542904389142924570821825740259351508347802781063196381918639002537544395061,
+  -3010288540637515659048819583591227883291571458366570658265530289075847729388735845950948753158219927163578746840013587710456374,
+  -7974345182931264804166169978727524331870118021958962106715408390775632519958275270496831337958590751561253050400562317576815940,
+  -16383078120499568192215638735810127897083128246161966997237677366202754567637976605643150436584710434573321274370360406243195280,
+  -18655389618607760115901559589527313208885625084435871623199927078662642503413535404455051197781109460814071234658316857891225185,
+  39974786721647245270941494392378302517449504924499558367130100629431029399419299989770031217537422800064852796328557369928737431,
+  365016074671904537575691362993050102560637888308281274800759726151634597187675034563288636702811864171962198563451690210350806288,
+  1569921314858286048773802437631972071987462705201842709610003350902337321251657423892929323108088150100481458651956716862621316395,
+  5133517156530165368984500250032340215825285942305738471288548460907269442610890955305911810745842164418491243280009689677011650465,
+  13631082584944203667842945697152092787718420095225474239602696905441940565134122171367062633984572451761158441623684938037802578089,
+  28105162680320736428680965836081549684750598241199768777852602628706779348690343771273013501783076613181945500805445102458242408236,
+  32404861163551738937275735758447677068991458387557995844636265930096239226111798206489890245550943974566286956262007450183920611406,
+  -66511715593346343557144794223614597187751109577549576595906239660418360716401615688195053059863588676517372229354927374794873463061,
+  -618863361442827639028340487653621370153723451691045343282369027098811442576909556880030857870182263463937987364310023099726323063638,
+  -2672509963202656714206515113195831407134292373255663536012875253027994421362850009860773706155015347626059035749373610314231832365461,
+  -8760297762260326993645628926277076641171157527246294178502479553602536286475986122362590050708519518976265021779349550273988960589633,
+  -23316267933618195106365843292001325389279974611646581489197868436379146870628271971820615915926192335250578866050016972839632229265402,
+  -48245519627158305792669320499148841577468918635818823893587583240911594893458481964458961551478873999569136797495174568671871732825426,
+  -56308193109657338458817693294060040596762302442791352052701741844906075312850581792381738518640354120451992159750211364250706300915750,
+  110666006557942675655795430376603481196642413594545125141120438396146812190395927356411244045978158083619325581314376334338664282559374,
+  1049895832763024256805338765740314670607620795903917103090152101597115168015142420796510032096349496319307667304713755009446536971090802,
+  4552433335725682366839332219891210109290525555626625155650330266995213594711126580186170264237160369304671559769392980337905083928372902,
+  14959144198679344090101236061204020107227546710342428412700193262570212371781218253380961830197095512433936448669737552487451066096945676,
+  39908770581202885405421061330476513935283658157066940356158114657036434205915468450091038340892847769934222371072029866898681862588614076,
+  82869695304193098255420338320410868416041269044281333802847060161569298443310080716980811804599333172333436349147009778652266182283276144,
+  97877105802799915459889014070582845712099125514272741590443723548610653954087267243577707000296256299246322271791009816125089720072822244,
+  -184122174465715634023544625594610263280430997587851928032435089291777971690327148211546201897039964435453618946454199032979902205301603053,
+  -1782188127133760169422906360821371557163879199547780246482906540684835810863405647571345073149677789529910952322697871562956540078801543860,
+  -7759582392561955260942407538120580693614552801407975576287503311669991929462379301679363438263261130333422834501893916612269438323104891741,
+  -25560333322807577402050649226207685033384100644402153714228828736103098627612852890632881721209269029619935353209739624814930631277483752942,
+  -68351224276800664990184880056296942853101218344059877320774725113231515726095115653594201452068787613042139385062476836618306425507113521969,
+  -142426458760671183694913520651311118537747882616183628978296270958605007884284320161978806422616224777398076906971086993771614658556323879598,
+  -170189065010349296366569794041385401903405008429488237705252256834279050451453190361545367707311892160239521785462827582421194807252779974796,
+  306298588786676074043262444674086860116936263709979277415853499027938962750803622369939052848035134017338499954923222334616589094394548645860,
+  3026946790337080228725272007732609983053100466092463907302484898711381801673621191997262649100969790918704695403505194462486308406442902526816,
+  13234027297725848973347485019927515585272822615697118759512565842734131642296222091779855847597033293270091613379648080195779625187892386811442,
+  43700534547407115094199082674887573972995195769162258003293422952041742670236483904008678473531071681802529957874220982846013831747619983095134,
+  117133632541880448609948487366384561629942493425324482276317005602146984213090685035898283987322157712157332783881168206371664222751679030206013,
+  244923689012750685305759275161972594979151140398509293170843601225598966114123039769323911956920561598574354535137582649883126443495287895134158,
+  296016891752080984449418635588811913017665295347749526632505752256673710867020077002173789603891343044365178630531622526533306198744289239232804,
+  -509450023921146593963690887965121717041152667563671605986293983759497440108476077509566107405130048884436828508730751738387350163212936207477272,
+  -5143854342329223118958214858691152244371505501032802888573392223120538426408484935846586708268069398188516951573340677109505865893512728709826547,
+  -22583630417508431487374140817394092363639199076153555624573105073480237000856534372279360807387406521684461445808606910038682867854742362653619780,
+  -74757837662590666218838412007944941861069845684522385987979096648025362121125452273370367825010507043481619741026191025269523598362717502254011540,
+  -200846233410006665489192451732293691996635756896308733227690985248806781463380275148817321743903935042985533154423991750380423911394756430890762118,
+  -421410880081137459453830418926131246012367127903819524792178120884804198828243221945439636554943627093496660292641324226747238222886263995702022209,
+  -515026238066520827351453484106562437790470411348269445996508231172926137932132404468913116509276462030721268298938081738696298642723997302260981109,
+  847121330804463083513713709026361568255981123125385697450481558410792911048233709534231573736153885021263589639958456928051766882059338025732418482,
+  8745699552547637552075958702132523434194142182826393679080739971447060458079862743586751809061614908707120845606087705767078815005978970027547745094,
+  38559671139156770034397320940417102459259512066230715626884302733143472960085953017637626892285060925257872788735093576725149548917441974646112373743,
+  127957683102334366834360956012859584965825216622080294074599261487755147504756545031949238712388108281526771479138165693679734157635058552801657531245,
+  344574047688017485345250876400788066273663963615070483037860615765083107365140922485089596725472161707310291620566923546798877366011418839370563668764,
+  725447190081691882828712101113227012808363175849235208546162056622246612339875912058258188262153152361765744030684166557854262860640922828248043163978,
+  896322613202554880593849047715990082164266983822755074662622680558426208762737900205883953368026800035381902534493927172870372754680656949747570580521,
+  -1408139385784582057521538999721195172624822351539095247274977998141039655493518832352743229997698829781027932866139385458038179851120194309055913945029,
+  -14876899618690898189914626043970079018503927229151215531847134824468498998252874805832726961937512906542180371421780728237203211441433327607425394200522,
+  -65872035723572280300870987947571573133810095597546038947840574276177365965758172990431454122192739646368088431843816371496430744636115745963680082603513,
+  -219132178145546660340317461923433625748266018902124796183232931631671040674938575395793933851791748857989753905433584565303384789098470109090049672828462,
+  -591464713335420320143800930260231744428355451104653577632786392993618804292276359692735086023248628738725125424595228440801788844479112047147027698112914,
+  -1249458438317729557600068965013596175424416652967514224016033428186658348415361984363365522132856682516086672125685542021254809323326864312900674464382593,
+  -1560328368213690575698697772306662065152890782619970832184296040682708637538705579035019094223579740569718297955563901222102437520198716308458732550652352,
+  2339746074564618401012613121934674129593684871669793328911833881613913720550167898493240062650780304360337308144287459055437960366317646468545394269688553,
+  25318198800656821129866097261411631623257409448687091008038841959047398976813492896249193666001533274627966412311463111716590185208066145978652878884811584,
+  112586925643349431974586907169895136996662702252826806577025402716368787096627042934088944724454230638110654872322310453122620148194893858585854246218961488,
+  375462986323945931013645474897491099813511462081250446990616862910461592821268956931287539307092987908493644588945614168721522574534075075994805917760753680,
+  1015765979761850622176011316789604751877034118544243298623934437823265021250476787052328387236757431178641035327033119102403396518911873136664988500917426427,
+  2153005596424141626398234910995063806612422014720989130197399312879789788855624070165068024276250780697996198500752692904340075763575170871900820025067975935,
+  2716934663801129366834229267066888861466946397284271329301284874033292938735542901559988473577567916543890057027120397072659400332552675137288003943393856612,
+  -3885796766884170824678384415574892452667805470557537329796796866276197487437363533874586348761952008214327908580104932216146220346274707186861025410191742391,
+  -43106887340304889189323320560073782641256145842529415838498686605635752038633506801255847418929401100132634839127505924405114086840037948819608630207196978738,
+  -192524211447333391086093517300809558795760024857398173391151294236657609637019367572744055937776791768401703113605975597012993773161216283031996154557244915567,
+  -643636734228668237399748319837412469834278387797844086645703442795281878420408321863161902714844973280903721472194771773358754388978425466745511489154961243268,
+  -1745294318167146748536524211322598669153008694284073112341917794399198562275258782176148445492426280759019162381984635387316201076852032525423912749277281438725,
+  -3711655904285194598381533024989054836049426274012755282916631071631849231350801754273139114380458897753349082156896303151927052901960506199757103818557477602303,
+  -4732048107492768882045239943382459214860460066784031050633064385900326486486112522228716710757401504149900518162449968600283945734863258067862825245213197045992,
+  6449747918448064961165352063911631989397510091341843741530848695752255492540170290835751253033179954490114269547149924182730563352823832570474183743035269211399,
+  73425251775332728223530031120455897990293942960820805932812860921602138176730062306508015064399220465381146874631780103858097550655995577430307244059234746050268,
+  329370824318599517699670281882873961512090556935369907924419017374506061875666693236153741691197877275857755873801362882988660558796986175175534334933644448703657,
+  1103873277185029594257028653331772197239504365382033452953106853499782235400000548218306531083598140308649988933003635834424572413015394527631078241311061499418312,
+  3000170722746577563470367452172758899226271164868995618156731899458909761646947938302047189930773760379427851667573838232166151913191562704454494945074162312236055,
+  6401500495644453887963114034057736397545575436837383563071497483208286055392193020086744672315474443604196546637458578604380102042875438616225489293643704376960347,
+  8243685331848342072893560879443879899292678395689773747079134250016676459776076796920257370710569729263067171042005053223227463585101357637307712505175281406932784,
+  -10698358516814408180349801659043782461700662935981349340140620865220465583644337463138968609261641800710549085268652145214612585003353816232902467170152075115331747,
+  -125118344478156164861889760650418009684192093260930050065216963399062695875590861269236356897603631674819312795863848633235772577163954165049631384589718160021998489,
+  -563740924504444960799882610205941371386439769304110485243654841031260296951354038652827165864297338307907596244455894669670689218937127072563247247703216651509722265,
+  -1894064346002460022310329664072557430141070082326003722946206510459875043635928585012073839507729429629422110611742823818189644089092195638501573245735784201761707638,
+  -5159624029794386978674150062739913713978914907859320881122820655320780244164786116430543249174736462223311538443388595423263559698389731143659655804246178862043006707,
+  -11045366316989689695421131222847530395763727443940206856958960603265554548205501881721322941055803804853723477040471659219756768913518484091289970715334799383195656777,
+  -14364541297993281953362627517585294016607234034981065372330005933742336208423585564393594113379974114750381951671515308565333497514851215057436135118201180660961170518,
+  17732122387145259764789768866741525398954989208234487602537328237105497379607580093100898102760084165170973235747695062992856678788514287985921877956243992177324107548,
+  213287558412074986307980757508623347097038006052992939014406464915476004535103055510989710671116039182228395847057750025564697826554387913138218561745194909895687299756,
+  965297843103051258216771858957551053205852625813904157796071494255484329868260365676937648233195391654600336482252763426273101293257682349743214801792694913829215749364,
+  3251323213189607924641943760096929674087520968414846672479576246932823040163679440005813639209773476054191306381332387695349722074483813779282329476381917902766134739018,
+  8877237446205659799613694069271904778632339323135637554084632266440291938769805052436203717658432476057401499735540155135904209090921904132620030229381154688597525290750,
+  19065835629266027001270593631078494073772380664163579726186646160190184681084391060996618021362414371054586508097855170003355610913398777471684330938638820445537815961394,
+  25035499512451150366508430215408682065552575858531028717471820978767876793350673797508279414953011426483391587910303696425614739309322385658671710879803332019813840319744,
+  -29364819703741490313070990708007020480808905142111915348245187542785585216428029456481609212659595763212691395302217380518116642412695008816555520105052102349032664272177,
+  -363723719260874347339358947766202873511709004777851925370970422063123617346705082546048747076974248513330753732182817999180569222289651545476331858928130747787909459070092,
+  -1653573409916842493889782928401737753347005674743972887021917624067609321015067477752692710285387730099185623331464241451276411070246445052493243216804118570067516375410927,
+  -5583527037615133213567842213552815506214190716803009635202795169725862929577022960431458715036193359992043729436847088064142384995608410758005851846617241347958318969135778,
+  -15279831405709446290704447123402677261953780169289751513710781381130199960237065213281974240776046733083031545745195031811561574731978792935039050441934619781221087366304975,
+  -32923228183071303038384433903047036280639929825305792381300420298224521424220455526489216303427575227406894790178419932542521542691666694489912986620253738100132227067132593,
+  -43642654105443925006240455630952927235272365809831187310095635127601207360723213037950892307508610173007710450809207782250838816122718323931376823457488231596443444811768918,
+  48581033069415193136375193975166510937815385522736685312290250637128439051820511992679554894055844152204164370878025066510210283937311810910845921281962573220601723762989453,
+  620486310536993639523371872236484311670632539788405260149304650515454785542783837253670534048884855618611143137677598846960924783877712596598779986022632418306881621275771959,
+  2833735905098375219965778174066032815118975761765333545063367146876947027107197378698607427387052592707500139152284673209532737830086378351323657778143835682586053188066687875,
+  9592540879518027823133943658381051713673561692323439829168496919672435670495022912521781225433589793023824557630112367140210844753826288182593052359979351837914494861204499378,
+  26310785951206137282738930130147662932290270689414495886193962647404315809111735266245209895543879994420453137501580324337176818214338364708387603336221153215326378076530560895,
+  56873979352168001845415465100084037129379191209448532358381606459779692077884560227174818861574973191810928513500118660779966602866221991973101538246550394986567653563112631058,
+  76094432503350418015959087693603854199730177124965559500740317483626480739786799407008703040806047274957085567753492487569587327260826445319291122123584473768136181654132390932,
+  -80283044089446879448086415853327993037403507648640806282021173454125788719905786703347261796763431167540736329292559295173071931582715519115407379083486426536607042899606908973,
+  -1058864760674389348907930481603694066263358120615138491818492939463024066078076707054951931469717190599989937391934996611157106061745563705181684334855797495391657765721939162693,
+  -4858058185830210722834202383373644784210342588964364683550635178944323748923398414782298286271526327933151080655929411910164538249041865341298328924475300904810869113175805737193,
+  -16486522520746009843282750993917360205294901264022511512659344045350290082015836435772077370642055907737510956304623046679810816600362452044669330536272470962491853906907704727913,
+  -45322881363304991274483964304242410668153687689734035876497893330242974093145284576928431181660374134583257765999302475838958232322949042689563001494953575693347431023242588206714,
+  -98284164134455665823177320380224899785671702937586748851115405125217725948614795896530847611849763139030808889154406642575217810760196968369801557145120011416583685425084527979366,
+  -132702180513373025916727539632023718490672503030257793016804691068613302393998682354148683198918972691891106907937827979149957094608059593954796999729147715994944899038130397375387,
+  132506678822640627896579989063521455858522512434385884459155525559653785756650068389652543048816915822367068137378498464805445207580719933220570385967744202032086260742858149044012,
+  1807548771252109708985882525452440267821619467640169544145697703211540359858334829347274101063540319680534532976929562058864173645194282923139047854594411578482664045412545367403397,
+  8331582480996796499025370358077722605035531952019122762147994812811193260580379355199149073220251508483981840232721235665450937051062539898199445752809733558451142986858901591652275,
+  28345814222045060369042405134855525004008443704587694989355797203982497830406527880701208171677165110505510255663381488181158951322797323441719014982490798345975780157738375691152888,
+  78102300332033159631998864990526633895221937651421183582780365209521972889459897266954569588518890827396359034737350454081230343767313770445804413506401660142171157427250891179700929,
+  169905166679666262191158406491829336312764070099885342121564216917956637075944650942877063306142687436602677605373567725398410587789819922394609747583354120808666903654145778509705172,
+  231464002062733864192436634878478889585623900229327982546863874278465252081068709343193085679842182419263763146290589390531591063135435463623943064693735781628410460234994396946639389,
+  -218394131483271002701276424915114991602916329817346779484450936388967354444703427373244006741243578097847482891666086472735824609198921900425354286839464929087503127962483077190203611,
+  -3086559146253129702582984084872717679490125755474355413917003459684194212065202778245317488963776958979505091352916252057843386850052629824369607148360182733501172961263555815311943662,
+  -14293810442897671568971204928548830694249952502803578606110212167036746312389804580247599821249876238157657229251368314171490409474828121478951994116986419067759123756924372554839439168,
+  -48753710966616859347234670901386153014290429376040125608133409688728748281189909868147308634415255214430252187245436279798071692252515582349828504290652080538641346427624901537440452501,
+  -134637869286767541819489039541462538967312094588059370563316221236726923130427838531035942227854608761569716082167497506930309968503307149378140248986582768108437498806682042091058986603,
+  -293817305909279512559711743483746032357198519487716927900149066368355541627982212547010214796562295053746056509159620854971170864550852356091817726437090823350494172182595750132486349619,
+  -403799714375302830204720533638865722489083209209177334100767149130291805052914453375309251468783281910096466912176977350048373227814257364996129959312013802409056614838375621527707987623,
+  359383191226349877773807899014458861875636943496093530312590819094669894909153057679820359157626770748666437643083984549502929692586878601319521332864122740414198429399964037414942672157,
+  5272156725225358859586782604188788106816254231493665700146154763164913017567919793263923733963109186559819681773183036613971746428287759105856293316733647424967914327928034407475220834283,
+  24531202216177509492058763104592022255525311795183728674898756001188108770565208803604016407154472430575309823141968613133249013625162567858831293066671050500746568473886518089865666387551,
+  83884157063038053262926908776080430324082758793916706790488432958485548871783132886889561771826486014651587045851438856298503887059756240578182107981886690816723457970152704527255727681325,
+  232178744839376729499105022409489942562096924895966007904306710526411662117721475421226954343962661745092911346310236134881355712348373892710474797924399385095555935943717138931240233716786,
+  508265708779650292494830161878296589981668560622005399352479706957774130394331480649832074475028416168372914879303162462393631609268385900621381304716242594445527896720930542273508624537552,
+  704567794191116062974861889023509869478686549898092929152474017472981101119475075281278285509310333154136728951556674590768705482430318120458431341767580959683096539438267533179308073912618,
+  -590340849325225314492492065395754872287250826011072123691474390937201935537589183080607179602383545527634571585883745138965538334037757031844359315191322664719425790574019502453152673894630,
+  -9007939897773943219039571240807326729861544225611956498663044428623437436288378727138933339711692787588525022072661445513214477561798667630116572713037306684592611133766569752354095143116294,
+  -42114801439680226935609206087499871499595092554656054713126369395109591186289426042676625598453008065462111998916693281547867387921341063391877250918258536875895450377695534220286854015617498,
+  -144377876408128783125496890804260166501239243959160373396872471021348309254930074997799523879698754058061420262944624601054841710710293127294083143318093299071405109738824721191579669378054104,
+  -400520266645529376065014540402922340340732491045541828765454635581635940028862050151948049037945481473476617090329210165510603769852706689756851335091469518416583494198981352870815679789812529,
+  -879512562727423651077865506341087498660861093635664840973161816733545741613736839496415211588177350955945080657816574106064050604531374453048443714323726925533376571362905735475886698600188706,
+  -1229563691788468559992372805265546387279756841030303705710171949651412448205706835712429346850928869979635469588531385674292966640474234582117322497418844362451549698806946557132489572086582251,
+  967785680104264791490262096420058328163771851097046330332242132818338519460873819601899977030560359705368618805631277696239735740555363464699083722779451230806150767095707182909486278313035056,
+  15395034689970099570194518714616933832869559794699334567948767493052102921397786889172278228529528723634567270952951605147910926155214531671696705895591937667710678787207520647811177752089354627,
+  72325401730873170684285845153515519385275146210460482273261550512566347342139052192030748323240864139044328498692458153196864338066850167634452174813781201003678027546708135498191573946629545426,
+  248579293797737877059731512734209351263085419130995244297009262110744313985854064308359916401421009924776773951794200758863815120959040671054399853818519938775552724032122770425665354244640168970,
+  691144041572072660466896468554345111826656911245349807814937471832101643955448769216652413027289004474808797071440305083739080422315473620008127544681442518380523445029912262121207579531785940439,
+  1522391916460658866077820545239086294509664794004602300323967398455539385832788580452625572704215955118548546020856499449031147270109306511842875372592051081876282714265230328462153679202048816743,
+  2146090933731905314580358684257102713338560702814862370294018071305593179649453690606082932719653561582479247570339775450108599883982141528526318993638725855168608088910567420593190328783171126848,
+  -1582980699511250022114815507284345809761935254806703407882074521769430622818724529072135928760219063222086416293548417821277538952647772365219224142708700213817755920744028175441902433812208617984,
+  -26317744760904318996008344255207509052541144294273073072442251574300218304990253145409031018768411438107056632152131279472394453193082695346671507376870012587082388514104931509643377085323428971846,
+  -124246000049461081924736595605094818845800879465573759293810255455998015634513785710537178587394518076681149360998910181621567775836066136223094707480213369998073585963637820269709924121982231141734,
+  -428122678022490472592243990776688890308151712302169055411120651951757786994002716915065045897312067785033935068253741949354625940874935428867241126270748699403223715754752708377115564707937841257225,
+  -1193026610410044878104109094957759740074508299107830914202888563807584426587130322775565718700367802445041616774975374868585276736289883897468383120679654736030242277930233727685065509276369111105704,
+  -2635965320564038469040306590164230450617660386002980658677267162013317591748109592070412475781938613043980895627584326191993131457365647454247692731943986665031149879862493949222007044722372278368367,
+  -3746378024797276187564394264617906690706356138718821585437867758992115608558837040341723436691751298581176533598703245202458101259623469726356240184246425616384976027902950501162219794544818075526613,
+  2582637534074934851713469158558035033177019694244433991721596379924455789501988625308390741553330546013407944668723675735468236128247196817250463723367060036435917062957786853149700267897728838444384,
+  45001237765273770906693565362793219231635106434160218983148696234254592276177293657603529803702380374720065004973422600771062450052235772584124495446255047324056403898152517994435503563231401765588769,
+  213503476718390630334067533221036705997536501946665233880373244014676736936736411093891278713264597291185165249365174604650658974493287292281111271431354864947074210433085264152440026804719566893748996,
+  737574865116181847628532203490980192633990533379420528181038267503757471247686601219087742823948713653027967311920390169091545138218098130091403611781417950212990713933055524583537537056563771051137204,
+  2059988815864217315531230794399782170143190301217116586573962981771625071162380232627369074890571552436993827621493612655092311372595005657287700166868555846531488995795133310017300975671131903157319419,
+  4565386552710937542026242502890741307305180264775978515754278274849634173767073663961438812528856137986317057987244052989999175277420470409860956723217774095780691921356933801769134637154422487889333839,
+  6540924898303441470982080314023924711063868301417243787098495808525362417787920287371627389292492503755073909890146731341869398213409480172447037306898842018189148649407296721523756479211996436850208653,
+  -4201384258453944353032691725191042925156134851500226604625086913561222934331391012348645868339841050675578875197480433079337676874598397233437459104221670078816544392250648294467502225652649113338088331,
+  -76966759708637365976055671812108972827219236927728821943377312107896460223157565400899869206442469143234739531174201669534827157060443694732464183727614450561788618932031420531733889823724812419708012845,
+  -366989953687758357154255922270653530997729416129991580935213902801612172639036100271728980350048064988968950918262979637545728761252695498887085247754897705607866894805765924666405895948360115412565294502,
+  -1271084412892423905183196748258117487725441584491448791430159831745139541710776586105160373397748920590638712477250763258474321310459826190167943382805139078101921537970300689359227566272489057453119542018,
+  -3558022214411671920582364095132480249350481718640822754609522462520285235033361665399715403504257766403343764024049613360027755699244945690047656150644100071810886684784963678889142044121666238695780092394,
+  -7909264770295376739310657905101198946968462070369935648021862391494293962385933208300913412374172902182346200099690046269556223863033160993845784752362081525119321933435904093192399122983977267836290389928,
+  -11421645535049259239776224618045457347515374513612266059407582244360423167835660637181560457046371957424283027076560515627922966598190165717390742374071544219781056387768970667232722834193896386411777450581,
+  6812162784548135890960982622959416016303445043348553844944475281552689021769997179656163175113557419079656155373591250503050779628019286580985232711583024651050038903889871400762454068427542725659070976126,
+  131667998070006953103355467733590447908959232730323113946634112874796234151005585206810682109063166011529916581183008643998085288957116050993301313498007918678604185400110096515046219688497705534327199689574,
+  630995112006120958761458994410267703097296517767257237055076031331829237872254106427143023127399671052493642862206083289019993680595122648140319807918626131604025106019112161656423572950720911947001951325160,
+  2191134837192602087929609545497938536029318381691330905503368109872036551706526405268261241475190141751765588896484255620745238904227879527881411994430604149107460020357171573772385229950450996000727948273164,
+  6147203705189978843484809609602366856894629800417593804325286489340278343936180424823261176976063303500857529526054818040807272377738264067860056953644497420649413593516815443336684041091595850389020286538470,
+  13706028653336846692561069215965243507735292183077210245785714835296860635564753766146120964384427327323200922822466952498149542534907242220410144406908340998788945503727851531123303887883137549071389413170626,
+  19947026717300309035535727580312247199452647610465556620399899980605615931926401206987956755817742624522381390028475471484402231081918705489205838335811611601014560633895816269154555990299117255871716908128484,
+  -11003463663769340298630499211165639807547729569039335308315801985871252451684106816452880848818210254033780849943989264540752823335911082180337138621921709414467855180134709737678045440167542800136779278268012,
+  -225294724907878194638844395984673147471258580450697997617660526134294539734981762677824567024763032797630648374502766478782714222918421531757302257619004070495123791074642814378246431818801422676826636622196336,
+  -1085216768049188578523494464301417582498970216359406935142351006102972879525437357964250481242955819942022729691473212336584148274110605453478646498332517554414253049024312402894947959534036533014556754924807091,
+  -3778213071821209128070176680604067717516108091612036569887082964429116522327420362429982992306094752787838896416215136134842792179135822297153701932428830279677641231943072520205456872710116031245329943533135694,
+  -10623509321423522679353509426815227133674315471152526302330484212823678678392008506374480912824563907852797205037197423509109507742884276233346002559277517808377487082891050458799449180712313409001502446746677523,
+  -23757491862361346970575330367254827693147449248186675574745216396013923686199186555557147909213367093258773717051002575624342589092032773749236761297369875529145535966103140909610797763912334776201898604608700327,
+  -34840616291368470625676439227778619121313340682899088603505586172884872658825044222342688500702528245543843489208843927733037739488928111012882963379950510228216682136855674272192114624616287210457813628992179440,
+  17695765554034089105201088213961836794587527827371328020047860532632866377004686368798621899587972744219599024254150763334028999079139746404057068649388654082687717519497937807341435676071622031826628261822864811,
+  385577052989175812610758835455390495447360822652600139494064513358799653618756150624356812613359562853382650469519171768803196267940605800797636408366334250119305887527797835466970395780926713596196957399613105940,
+  1866903759616393170233559767025044588497734370111995391417695642157234281553954096760097633207413874906797264080064449170367905809418029412531042522158795818411878167159925619432601344225605040512312769195835624004,
+  6516626111848683251061607246182921740686671229567209909251080681235294487922300589088449058620140321189653591717542791264310382843984749613598701205880044241883706056062523503222335267540371232935226517923079711375,
+  18364382477475356892567892375700900521277474363451031081927370647991320733140497334709251349116857885163687487861693229346832447079574471750322325877413297002939130084173772725619667087871445028476162100339269180680,
+  41190744651604589860758517558552550931635457645721446460861080596926120926529484291362951656526709878647390778207301533311671106285915544600713639594982073504754930112154869256433426699855056429174403829227937733132,
+  60862531504815108274779884187958314888466060839058261403319640861725918989820945780469053445848029296878180862269074125117458704597892915263712284175246986749062317114582146382668943085913902900741330712136814435511,
+  -28313304946617761989204946152317987990580632994057151159932559530976533118316781897434822685130344534517686364825057635484116313730276590064839147324338117073585908208333238874618218392125628039976904649813370260942,
+  -660018966723297671441298106939326049960663869346840128910203008527000059880479502647619796989459645981292463480286732468789773063051485054190370558442004745997329315734206736241250577581536937075960085390478928803873,
+  -3212467235240654479169531028730749698660636807476366183403042632011790230603603342950964241234014951037240094690653565473371462784458355303271887187165213407441209435268224800464767510896430717981628023985294338234804,
+  -11242806348562918280163323784607622971046974470271204483898107031900402237495828793510555822041095081350619000046735732360431729135210184535433589917111210034135968029427837816408622818186541499800195223336883661994778,
+  -31754058509349778447967564449093099573452024302362302329818048938146765885268005709735750089117683206717790434631154886779045277843501849959076010484336286632707955012150864891461797457557200783090404161223060154260136,
+  -71434112903313826236869759016694155230185122989642865948389550079205494863317116403924572609132596196808490231553991691357643146732338469154172154081694383941030035561191419594693423704683159692145272511188616065285149,
+  -106333287514812784817629071177296964944331685562412909628189914457351089536833331794154803899583662829132785160676663611844014953921133600923245299243516120837596996540304456946514132659124173504156585973197433619522039]
 
-set_option maxRecDepth 180000 in
+def LL : List ℤ := restoreCoefficients predictorWeights predictorScale corrections []
+
+set_option maxRecDepth 100000 in
+theorem chk_len : LL.length = 527 := by decide +kernel
+set_option maxRecDepth 100000 in
+theorem chk_w : Nat.ble (wn LL * 8) (2 * 8 ^ LL.length) = true := by decide +kernel
+set_option maxRecDepth 100000 in
+theorem chk_neg : decide (0 < LL.getD 526 0) = true := by decide +kernel
+set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-theorem packed_certificate_526 : packedCheck 1632 526 prefix526 = true := by decide +kernel
-
-private theorem prefix526_length : prefix526.length = 527 := by decide +kernel
-
-set_option maxRecDepth 180000 in
-set_option maxHeartbeats 0 in
-private theorem prefix526_small : smallList 1 prefix526 = true := by decide +kernel
-
-theorem solutionCoeff_526_pos : 0 < solutionCoeff 526 := by
-  have hr : (radix 1632 : ℤ) = (2 : ℤ)^1632 := by
-    simp only [radix_eq, Nat.cast_pow, Nat.cast_ofNat]
-  rw [packedCheck_prefix526 1632 prefix526 prefix526_length prefix526_small hr packed_certificate_526]
-  decide +kernel
-
-end A354124
-
-open PowerSeries A354124
+theorem chk : Nat.beq (run (8 ^ (527+1)) (527+1) (pe (8 ^ (527+1)) LL % (8 ^ (527+1)) ^ (527+1)).toNat (527+1) 0 0) 1 = true := by decide +kernel
+end OMA354
 
 theorem OMA.disproof : ¬ (type_of% @OMA.S_oeis_a354124.main) := by
   intro h
-  have h₀ := h seriesSolution seriesSolution_isGF 75 (by decide) 1 (by decide) (by decide)
-  change 0 < (-1 : ℚ)^75 * coeff 526 seriesSolution at h₀
-  rw [show (-1 : ℚ)^75 = -1 by norm_num, neg_one_mul] at h₀
-  have hp : 0 < coeff 526 seriesSolution := by
-    rw [coeff_seriesSolution]
-    exact_mod_cast solutionCoeff_526_pos
+  obtain ⟨A, hA, hc⟩ := OMA354.final 527 OMA354.LL (by rw [OMA354.chk_len]; norm_num)
+    (Nat.le_of_ble_eq_true OMA354.chk_w) OMA354.chk
+  have h1 := h A hA 75 (by norm_num) 1 (by norm_num) (by norm_num)
+  have h2 := hc 526 (by norm_num)
+  have h3 : (0 : ℤ) < OMA354.LL.getD 526 0 := of_decide_eq_true OMA354.chk_neg
+  have h4 : ((-1 : ℚ)) ^ 75 = -1 := by norm_num
+  have h5 : 7 * 75 + 1 = 526 := by norm_num
+  rw [h5, h2, h4] at h1
+  have h6 : (0 : ℚ) < ((OMA354.LL.getD 526 0 : ℤ) : ℚ) := by exact_mod_cast h3
   linarith
